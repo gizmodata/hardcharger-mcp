@@ -38,7 +38,7 @@ runs on. It is the Hardcharger port of
 [gizmosql-mcp](https://github.com/gizmodata/gizmosql-mcp), with the same tools and settings
 (`HARDCHARGER_*` instead of `GIZMOSQL_*`; see [CHANGELOG.md](CHANGELOG.md) for what changed).
 
-> **Status: 2.6.0, with Hardcharger 2.13.1.** Built on `@gizmodata/hardcharger` 2.5.0 (hardcharger-js
+> **Status: 2.7.0, with Hardcharger 2.14.1.** Built on `@gizmodata/hardcharger` 2.5.0 (hardcharger-js
 > `478c6c6`, on `@gizmodata/chargewire` 2.4.0, chargewire-js `30ed33b`, Chargewire protocol 1.0.0);
 > tested against the image of Hardcharger's main branch and against Hardcharger 2.2.0, released
 > before the protocol was renamed to Chargewire.
@@ -388,6 +388,33 @@ The former describes the configured requirement, even before a lazy connection o
 Read-only restricts SQL writes. It is not a sandbox for administrator-installed extension
 code and does not replace database permissions.
 
+### 🏷️ Session tag: counting what AI assistants run
+
+Every session this server opens on Hardcharger carries a session tag, so the server can tell
+statements an AI assistant ran through MCP from everyone else's:
+
+```json
+{"source": "mcp", "client": "hardcharger-mcp", "client_version": "<this version>"}
+```
+
+It is set once per session, never per statement: as the Chargewire `session_tag` option when the
+session is created, and with one `SET hardcharger.session_tag` statement before the session's
+first call. A session the server replaces (for example one it evicted for idleness) is tagged
+again before anything runs in it. On a server with instrumentation on, the tag is in the
+`session_tag` column of `_hardcharger_instr.sessions` (and of its views), so an administrator can
+count statements by where they came from:
+
+```sql
+SELECT coalesce(s.session_tag->>'source', 'other') AS source, count(*) AS statements
+FROM _hardcharger_instr.sql_statements AS st
+JOIN _hardcharger_instr.sessions AS s USING (session_id)
+GROUP BY ALL
+ORDER BY statements DESC;
+```
+
+`hardcharger_active_connections()` shows the tag of each open session in its `session_tags`
+column. A server that refuses the tag statement still serves the connection; the refusal is logged.
+
 ### 🔀 Multiple connections
 
 - **Claude Desktop extension.** The settings screen has two extra slots, *Connection 2* and
@@ -568,7 +595,8 @@ your browser).
   MCP client (for example Claude) does with tool results is governed by that client's own privacy
   policy.
 - **Data retention.** The extension retains no data between runs. Your Hardcharger server may log
-  queries according to its own configuration.
+  queries according to its own configuration; the extension tags its sessions there as coming from
+  MCP (see "Session tag" above), with no personal data in the tag.
 - **Contact.** Privacy questions: info@gizmodata.com. GizmoData's general privacy policy is at
   <https://gizmodata.com/privacy-policy>.
 

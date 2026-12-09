@@ -8,6 +8,8 @@ import { ACCESS_TOKEN_TYPE, BrokerClient, BrokerError, BrokeredRegistry } from "
 import {
   ConfigError,
   ConnectionReplacedError,
+  SESSION_TAG,
+  SESSION_TAG_SQL,
   SettingsLostError,
   TransactionLostError,
   endsTransaction,
@@ -410,6 +412,8 @@ interface ScriptedSession {
   /** Options set after creation (catalog, schema). */
   options: Record<string, unknown>;
   statements: string[];
+  /** The session-tag statements the MCP server ran (kept apart from `statements`). */
+  tagged: string[];
   closed: boolean;
 }
 
@@ -438,6 +442,7 @@ function scriptedServer(script: { readOnlySessions?: boolean } = {}) {
       readOnly: options.sessionOptions?.read_only === true && script.readOnlySessions !== false,
       options: { ...options.sessionOptions },
       statements: [],
+      tagged: [],
       closed: false,
     };
     sessions.push(session);
@@ -450,6 +455,10 @@ function scriptedServer(script: { readOnlySessions?: boolean } = {}) {
         await passGate("first-request");
       }
       if (/hardcharger_settings\(\)/u.test(sql)) return tableFromArrays({ name: [] as string[], value: [] as string[] });
+      if (sql.startsWith("SET hardcharger.session_tag = ")) {
+        session.tagged.push(sql);
+        return tableFromArrays({ x: Int32Array.from([1]) });
+      }
       session.statements.push(sql);
       if (sql === "HOLD") {
         const h = held;
@@ -780,7 +789,8 @@ describe("BrokeredRegistry: what a replaced connection leaves behind", () => {
     await r.refresh();
     assert.deepEqual(r.get().currentSearchPath(), { catalog: "lake", schema: "staging" });
     await r.get().update("DELETE FROM orders");
-    assert.deepEqual(server.sessions[1]?.options, { catalog: "lake", schema: "staging" });
+    assert.deepEqual(server.sessions[1]?.options, { session_tag: SESSION_TAG, catalog: "lake", schema: "staging" });
+    assert.deepEqual(server.sessions.map((session) => session.tagged), [[SESSION_TAG_SQL], [SESSION_TAG_SQL]]);
     assert.deepEqual(server.sessions[1]?.statements, ["DELETE FROM orders"]);
     assert.deepEqual(r.summaries()[0]?.default_schema, "staging");
   });
