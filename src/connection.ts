@@ -16,6 +16,24 @@ import { Table, type RecordBatch } from "apache-arrow";
 
 import type { OAuthConfig } from "./oauth.js";
 import type { BoundParams } from "./params.js";
+import { PACKAGE_NAME, PACKAGE_VERSION } from "./version.js";
+
+/**
+ * The session tag on every session this server opens, so the server's instrumentation can tell
+ * statements an AI assistant ran through MCP from everything else
+ * (`_hardcharger_instr.sessions.session_tag->>'source' = 'mcp'`). Set once per session, never per
+ * statement: as the Chargewire `session_tag` option (which the client replays on a session it
+ * replaces, and which hardcharger_active_connections() shows) and with `SET hardcharger.session_tag`,
+ * which is what the instrumentation catalog records.
+ */
+export const SESSION_TAG: Readonly<Record<string, string>> = Object.freeze({
+  source: "mcp",
+  client: PACKAGE_NAME.replace(/^@gizmodata\//u, ""),
+  client_version: PACKAGE_VERSION,
+});
+
+/** `SET hardcharger.session_tag` for SESSION_TAG (its values hold no quote, see the test). */
+export const SESSION_TAG_SQL = `SET hardcharger.session_tag = '${JSON.stringify(SESSION_TAG).replace(/'/gu, "''")}'`;
 
 /** How a connection signs in. */
 export type AuthMethod = "password" | "token" | "mtls" | "sso" | "brokered" | "none";
@@ -818,6 +836,8 @@ export class HardchargerConnection {
   reconnects = 0;
   /** The server's startup settings from hardcharger_settings(); null until read or when unavailable. */
   private serverSettings: Map<string, string> | null = null;
+  /** The server session SESSION_TAG_SQL last ran on (a session the client replaced needs it again). */
+  private taggedSessionId = "";
   private readonly openClient: NonNullable<ConnectionHooks["connect"]>;
   /** SQL that can begin a transaction ran on the current client's session (mayOpenTransaction). */
   private mayHoldTransaction = false;
@@ -989,7 +1009,8 @@ export class HardchargerConnection {
         );
       },
     };
-    if (cfg.readOnly) options.sessionOptions = { read_only: true };
+    options.sessionOptions = { session_tag: { ...SESSION_TAG } };
+    if (cfg.readOnly) options.sessionOptions.read_only = true;
     const tls = this.tlsOptions();
     if (tls !== undefined) options.tls = tls;
     if (this.overrides.accessToken !== undefined) {
@@ -1124,6 +1145,27 @@ export class HardchargerConnection {
     }
   }
 
+  /**
+   * Records SESSION_TAG in the server's instrumentation for the client's current session, once per
+   * session. Never fails the call: a server without the setting (or one that refuses it) is logged,
+   * and the session is not tried again.
+   */
+  private async tagSession(client: Connection): Promise<void> {
+    const sessionId = client.sessionId;
+    if (sessionId === "" || sessionId === this.taggedSessionId) return;
+    this.taggedSessionId = sessionId;
+    try {
+      await client.execute(SESSION_TAG_SQL);
+    } catch (err) {
+      if (isConnectionLost(err)) {
+        // The next call replaces the session and tags the new one.
+        this.taggedSessionId = "";
+        return;
+      }
+      this.log(`[hardcharger-mcp] session tag not recorded: ${this.redact(err instanceof Error ? err.message : String(err))}`);
+    }
+  }
+
   /** The server's reported startup settings (name -> value); empty when unknown. */
   serverSettingsSnapshot(): Record<string, string> {
     return Object.fromEntries(this.serverSettings ?? []);
@@ -1245,6 +1287,8 @@ export class HardchargerConnection {
       for (;;) {
         attempt++;
         const client = await this.get();
+        // Once per server session: a new one, or one the client opened to replace a session the server lost.
+        await this.tagSession(client);
         if (options.sql !== undefined && mayOpenTransaction(options.sql)) this.mayHoldTransaction = true;
         if (options.sql !== undefined && /\bautocommit\b/iu.test(options.sql)) this.autocommitTouched = true;
         if (options.sql !== undefined && changesSettings(options.sql)) this.mayHoldSettings = true;
@@ -1277,6 +1321,13 @@ export class HardchargerConnection {
             // The client's replacement session starts clean.
             this.mayHoldTransaction = false;
             this.mayHoldSettings = false;
+          }
+          if (attempt < 2 && lost && (err as HardchargerError).replacementSessionId !== undefined && !isSignInRevoked(err)) {
+            // The client opened a replacement session but held the statement back because SQL had
+            // changed the lost session's state. The person's own SQL is handled above, so that SQL was
+            // this layer's session tag: run the statement on the replacement, which tagSession tags first.
+            this.log(`[hardcharger-mcp] the server lost the session; running on the client's replacement session`);
+            continue;
           }
           if (attempt < 2 && lost) {
             this.log(

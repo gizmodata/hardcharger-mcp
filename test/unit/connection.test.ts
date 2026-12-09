@@ -8,7 +8,8 @@ import { describe, it } from "node:test";
 import { HardchargerError } from "@gizmodata/hardcharger";
 import { type RecordBatch, Table, tableFromArrays } from "apache-arrow";
 
-import { HardchargerConnection, QueryTimeoutError, parseConfig } from "../../dist/connection.js";
+import { HardchargerConnection, QueryTimeoutError, SESSION_TAG, SESSION_TAG_SQL, parseConfig } from "../../dist/connection.js";
+import { PACKAGE_VERSION } from "../../dist/version.js";
 import { convertParams } from "../../dist/params.js";
 
 const hcError = (code: string, extra: Record<string, unknown> = {}) =>
@@ -65,6 +66,7 @@ function fakeServer(script: { failures?: Record<string, unknown[]>; badCatalogs?
     };
     return {
       sessionReplacements: script.replacements ?? 0,
+      sessionId: `s${opened}`,
       server: { protocol: "chargewire", protocol_versions: ["1"], capabilities: ["prepared_statements"] },
       metadata: {
         async catalogs() {
@@ -90,6 +92,11 @@ function fakeServer(script: { failures?: Record<string, unknown[]>; badCatalogs?
         return tableFromArrays({ name: [] as string[], value: [] as string[] });
       },
       async execute(sql: string, _params: unknown, options: Record<string, unknown>) {
+        if (sql.startsWith("SET hardcharger.session_tag = ")) {
+          // The session tag (SESSION_TAG_SQL): recorded apart, never one of the scripted failures.
+          calls.push({ op: "tag", arg: sql });
+          return null;
+        }
         calls.push({ op: "execute", arg: sql, options });
         fail("execute");
         return null;
@@ -135,11 +142,75 @@ function connection(env: Record<string, string>, server: ReturnType<typeof fakeS
 }
 
 describe("HardchargerConnection", () => {
+  it("tags each session once as MCP, at creation and in the server's instrumentation, never per statement", async () => {
+    const server = fakeServer();
+    const { conn } = connection({}, server);
+    await conn.query("SELECT 1");
+    await conn.query("SELECT 2");
+    await conn.query("SELECT 3");
+    assert.deepEqual(SESSION_TAG, { source: "mcp", client: "hardcharger-mcp", client_version: PACKAGE_VERSION });
+    assert.equal(
+      SESSION_TAG_SQL,
+      `SET hardcharger.session_tag = '{"source":"mcp","client":"hardcharger-mcp","client_version":"${PACKAGE_VERSION}"}'`,
+    );
+    assert.doesNotMatch(JSON.stringify(SESSION_TAG), /'/u); // SESSION_TAG_SQL quotes it as one SQL string
+    assert.deepEqual(server.calls.filter((c) => c.op === "tag").map((c) => c.arg), [SESSION_TAG_SQL]);
+    // After the session is set up (catalog/schema, the settings probe), before the first statement.
+    const first = server.calls.findIndex((c) => c.arg === "SELECT 1");
+    assert.ok(first > server.calls.findIndex((c) => c.op === "tag"), JSON.stringify(server.calls.map((c) => c.op)));
+    for (const call of server.calls.filter((c) => c.op !== "tag" && c.options !== undefined && c.op !== "connect")) {
+      assert.equal(call.options?.queryTag, undefined, "no per-statement query tag");
+    }
+    // A new session (here: a reconnect) is tagged too.
+    await conn.reset();
+    await conn.query("SELECT 4");
+    assert.equal(server.calls.filter((c) => c.op === "tag").length, 2);
+    await conn.close();
+  });
+
+  it("tags a session the client replaced (a lost session) at the next call, once", async () => {
+    const server = fakeServer();
+    let client: { sessionId: string } | undefined;
+    const capturing = async (options: Record<string, unknown>) => (client = await server.connect(options));
+    const cfg = parseConfig({ HARDCHARGER_URI: "hardcharger://db.internal", HARDCHARGER_USERNAME: "svc", HARDCHARGER_PASSWORD: "secret" });
+    const conn = new HardchargerConnection(cfg.connections[0], () => undefined, { connect: capturing as never });
+    await conn.query("SELECT 1");
+    client!.sessionId = "s-replaced"; // what the client does when it replaces a session the server lost
+    await conn.query("SELECT 2");
+    await conn.query("SELECT 3");
+    assert.equal(server.opened(), 1);
+    assert.deepEqual(server.calls.filter((c) => c.op === "tag").map((c) => c.arg), [SESSION_TAG_SQL, SESSION_TAG_SQL]);
+    await conn.close();
+  });
+
+  it("still connects when the server refuses the tag, and does not try that session again", async () => {
+    const server = fakeServer();
+    const refusing = async (options: Record<string, unknown>) => {
+      const client = await server.connect(options);
+      const execute = client.execute.bind(client);
+      client.execute = async (sql: string, params: unknown, o: Record<string, unknown>) => {
+        if (sql !== SESSION_TAG_SQL) return execute(sql, params, o);
+        server.calls.push({ op: "tag-refused" });
+        throw hcError("invalid_option_value");
+      };
+      return client;
+    };
+    const cfg = parseConfig({ HARDCHARGER_URI: "hardcharger://db.internal", HARDCHARGER_USERNAME: "svc", HARDCHARGER_PASSWORD: "secret" });
+    const logs: string[] = [];
+    const conn = new HardchargerConnection(cfg.connections[0], (m) => logs.push(m), { connect: refusing as never });
+    await conn.query("SELECT 1");
+    await conn.query("SELECT 2");
+    assert.equal(server.calls.filter((c) => c.op === "tag-refused").length, 1);
+    assert.deepEqual(server.calls.filter((c) => /^SELECT [12]$/u.test(String(c.arg))).map((c) => c.arg), ["SELECT 1", "SELECT 2"]);
+    assert.ok(logs.some((m) => m.includes("session tag not recorded")), logs.join("\n"));
+    await conn.close();
+  });
+
   it("does not request read-only for an ordinary writable connection", async () => {
     const server = fakeServer();
     const { conn } = connection({ HARDCHARGER_ALLOW_WRITES: "true", HARDCHARGER_READ_ONLY: "false" }, server);
     await conn.query("CREATE TABLE permitted_write (id INTEGER)");
-    assert.equal(server.calls.find((c) => c.op === "connect")?.options?.sessionOptions, undefined);
+    assert.deepEqual(server.calls.find((c) => c.op === "connect")?.options?.sessionOptions, { session_tag: SESSION_TAG });
     assert.ok(server.calls.some((c) => c.op === "query" && c.arg === "CREATE TABLE permitted_write (id INTEGER)"));
     await conn.close();
   });
@@ -148,12 +219,14 @@ describe("HardchargerConnection", () => {
     const server = fakeServer();
     const { conn } = connection({ HARDCHARGER_READ_ONLY: "true" }, server);
     await conn.query("SELECT 1");
-    assert.deepEqual(server.calls.find((c) => c.op === "connect")?.options?.sessionOptions, { read_only: true });
+    assert.deepEqual(server.calls.find((c) => c.op === "connect")?.options?.sessionOptions, { session_tag: SESSION_TAG, read_only: true });
     assert.ok(server.calls.findIndex((c) => c.op === "getSession") < server.calls.findIndex((c) => c.op === "query"));
     await conn.reset();
     await conn.query("SELECT 2");
     assert.equal(server.opened(), 2);
-    for (const call of server.calls.filter((c) => c.op === "connect")) assert.deepEqual(call.options?.sessionOptions, { read_only: true });
+    for (const call of server.calls.filter((c) => c.op === "connect")) {
+      assert.deepEqual(call.options?.sessionOptions, { session_tag: SESSION_TAG, read_only: true });
+    }
   });
 
   for (const confirmation of [undefined, false, "true"]) {

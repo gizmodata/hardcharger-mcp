@@ -38,12 +38,14 @@ interface Script {
 
 function scripted(script: Script = {}) {
   const executed: string[] = [];
+  const tagged: string[] = [];
   const optionsSet: Record<string, unknown>[] = [];
   const opened: ConnectOptions[] = [];
   const connect = async (options: ConnectOptions) => {
     opened.push(options);
     return {
       sessionReplacements: 0,
+      sessionId: `s${opened.length}`,
       server: { protocol: "chargewire", protocol_versions: ["1"], capabilities: [] },
       metadata: {
         async catalogs() {
@@ -79,15 +81,24 @@ function scripted(script: Script = {}) {
         return tableFromArrays({ name: [] as string[], value: [] as string[] });
       },
       async execute(sql: string) {
+        if (sql.startsWith("SET hardcharger.session_tag = ")) {
+          tagged.push(sql); // the session tag (SESSION_TAG_SQL), kept apart from `executed`
+          return 0;
+        }
         executed.push(sql);
         const err = script.execute?.shift();
-        if (err !== undefined) throw err;
+        if (err !== undefined) {
+          // The client moves to the replacement session it opened (§5.6).
+          const replacement = (err as { replacementSessionId?: string }).replacementSessionId;
+          if (replacement !== undefined) this.sessionId = replacement;
+          throw err;
+        }
         return 0;
       },
       async close() {},
     };
   };
-  return { connect, executed, opened, optionsSet };
+  return { connect, executed, tagged, opened, optionsSet };
 }
 
 function connection(env: Record<string, string>, server: ReturnType<typeof scripted>) {
@@ -181,6 +192,18 @@ describe("a lost session after SQL that can begin a transaction (Chargewire §5.
     assert.equal(await conn.update("SELECT 1"), 0);
     assert.equal(conn.reconnects, 1);
     assert.deepEqual(server.executed.slice(-2), ["SELECT 1", "SELECT 1"]);
+  });
+
+  it("a statement the client held back only for the session tag runs on its replacement, tagged, without a reconnect", async () => {
+    // The client refuses to replay on a replacement after any SET in the lost session, the tag's too.
+    const lost = hcError("session_not_found", { lostSessionId: "s1", replacementSessionId: "s1-replacement" });
+    const server = scripted({ execute: [lost] });
+    const { conn } = connection({ HARDCHARGER_ALLOW_WRITES: "true" }, server);
+    assert.equal(await conn.update("INSERT INTO t VALUES (1)"), 0);
+    assert.equal(server.opened.length, 1, "no new connection");
+    assert.equal(conn.reconnects, 0);
+    assert.deepEqual(server.executed, ["INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (1)"]);
+    assert.equal(server.tagged.length, 2, "the replacement session is tagged before the statement runs there");
   });
 
   it("a metadata call that finds the loss fails too, instead of hiding it", async () => {

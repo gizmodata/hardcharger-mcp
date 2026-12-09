@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Every session the server opens is tagged
+  `{"source": "mcp", "client": "hardcharger-mcp", "client_version": "<version>"}`, so Hardcharger's
+  instrumentation tells statements an AI assistant ran through MCP from everyone else's
+  (`_hardcharger_instr.sessions.session_tag->>'source' = 'mcp'`; README, "Session tag"). Set once
+  per session, not per statement: the Chargewire `session_tag` option at session creation (also
+  shown by `hardcharger_active_connections()`), plus one `SET hardcharger.session_tag` before the
+  session's first call, since instrumentation records only the setting. A server that refuses the
+  statement still serves the connection.
+
+### Changed
+
+- A session the server lost and the client already replaced is used for the next attempt when the
+  only SQL that changed the lost session's state was the session tag: the statement runs there
+  (tagged first) instead of signing in again on a new connection. After the person's own `BEGIN`,
+  `SET`, `RESET` or `PRAGMA`, the statement still fails unrun, as before.
+
 ## [2.6.0] - 2026-11-16
 
 ### Added
