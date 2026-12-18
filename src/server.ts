@@ -15,6 +15,7 @@ import {
   contextFingerprint,
   contextParts,
   frameParts,
+  instructionParts,
   newMarkerCode,
   type ContextPart,
 } from "./ai-context.js";
@@ -62,11 +63,11 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
     // The broker's AI context comes with the person's connection list, which the HTTP transport
     // loads (or reuses, within HARDCHARGER_MCP_BROKER_CACHE_SECONDS) before building this server
     // for each request, initialize included: no extra broker request.
-    const context = registry.instructions();
+    const parts = instructionParts(registry.instructionLevels(), registry.instructions());
     const pointer = registry.anyHasContext()
       ? " Administrators wrote notes about the data of the connections list_connections marks with business " +
         "context: call get_context for such a connection before answering questions about its data (the first " +
-        "tool call on it in a session also brings them)."
+        "tool call on it in a conversation also brings them)."
       : "";
     return (
       "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. " +
@@ -81,15 +82,7 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
       "A connection accepts writes only where list_connections shows allow_writes; before running a " +
       "write, say what it will change and get the user's confirmation." +
       pointer +
-      (context
-        ? "\n\n" +
-          frameParts(
-            [{ header: "Written by the administrators of the organizations behind these connections.", text: context }],
-            newMarkerCode(),
-            MAX_INSTRUCTIONS_BYTES,
-            INSTRUCTIONS_TRUNCATED,
-          )
-        : "")
+      (parts.length > 0 ? `\n\n${frameParts(parts, newMarkerCode(), MAX_INSTRUCTIONS_BYTES, INSTRUCTIONS_TRUNCATED)}` : "")
     );
   }
   return (
@@ -316,6 +309,8 @@ export function createServer(ctx: ServerContext): McpServer {
    * use_schema / use_connection choices no longer apply).
    */
   const brokered = registry instanceof BrokeredRegistry ? registry : undefined;
+  // A client that initializes starts a new conversation: notes given to earlier ones are given again.
+  if (brokered) server.server.oninitialized = () => brokered.forgetDeliveredContext();
 
   /** A connection's notes from the broker, in parts, with their fingerprint (none when empty). */
   const loadNotes = async (b: BrokeredRegistry, name?: string) => {
@@ -374,9 +369,10 @@ export function createServer(ctx: ServerContext): McpServer {
       if (deliversContext && brokered && !result.isError) {
         const notes = await pendingNotes((args as { connection?: string } | undefined)?.connection);
         if (notes) {
+          // Before the tool's own output, so nothing the output holds comes ahead of the notes.
           const first = result.content.find((c): c is { type: "text"; text: string } => c.type === "text");
-          if (first) first.text = `${first.text}\n\n${notes}`;
-          else result.content.push({ type: "text", text: notes });
+          if (first) first.text = `${notes}\n\n${first.text}`;
+          else result.content.unshift({ type: "text", text: notes });
           if (deliversContext === "both" && result.structuredContent) {
             result.structuredContent = { ...result.structuredContent, business_context: notes };
           }
@@ -424,7 +420,7 @@ export function createServer(ctx: ServerContext): McpServer {
       const md = toMarkdownTable(
         [
           "name",
-          ...(brokered ? ["description"] : []),
+          ...(brokered ? ["description (set by administrators)"] : []),
           "host",
           "port",
           "tls",
@@ -483,7 +479,7 @@ export function createServer(ctx: ServerContext): McpServer {
           structured,
         );
       }
-      // Given once per session: again only when the notes changed.
+      // Given once per conversation: again only when the notes changed.
       const before = brokered.contextState(loaded.id)?.fingerprint;
       brokered.recordContext(loaded.id, loaded.fingerprint);
       if (loaded.fingerprint === undefined) return text(switched, structured);

@@ -297,7 +297,7 @@ A broker can also give the model *business context*, notes its administrators wr
 data, shown as guidance that grants nothing, each part in its own marked block: the
 organization-level notes join the session's instructions at sign-in, `get_context` returns a
 connection's full notes, and the first tool call on a connection (or `use_connection`) brings its
-notes once per session.
+notes once per conversation.
 The protocol, for anyone writing a broker, is in
 [docs/connection-broker.md](docs/connection-broker.md).
 

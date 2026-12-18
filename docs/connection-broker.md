@@ -85,7 +85,10 @@ The servers this person may reach now:
     }
   ],
   "message": "Shown when the list is empty, e.g. how to create a server.",
-  "instructions": "# Organization: Acme\nRevenue means net revenue after returns.\n\nNotes for projects, environments and clusters come with use_connection and get_context."
+  "instructions": "# Organization: Acme\nRevenue means net revenue after returns.\n\nNotes for projects, environments and clusters come with use_connection and get_context.",
+  "instruction_levels": [
+    {"organization_id": "0c4e…", "name": "Acme", "text": "Revenue means net revenue after returns."}
+  ]
 }
 ```
 
@@ -105,7 +108,8 @@ Top-level fields besides `connections`:
 | Field | Required | Meaning |
 |---|---|---|
 | `message` | no | Shown when the list is empty |
-| `instructions` | no (null) | [AI context](#ai-context) for the session's instructions. Absent, `null`, blank or not a string: none |
+| `instructions` | no (null) | [AI context](#ai-context) for the session's instructions, as one text. Absent, `null`, blank or not a string: none. Used only without `instruction_levels` |
+| `instruction_levels` | no (null) | The same notes per organization: `[{"organization_id", "name", "text"}]`. Each organization is shown in its own block, headed with its `name`; entries without a string `name` and `text` are skipped. Send it (and keep `instructions` for older MCP servers) when a person can reach connections of more than one organization |
 
 Entries that don't fit are skipped (and logged). The list is reused for
 `HARDCHARGER_MCP_BROKER_CACHE_SECONDS` (default 60) and asked for again at once by
@@ -214,24 +218,28 @@ instructions and tools are then those of a broker without them (plus `get_contex
 context is set).
 
 - **How notes are shown.** Each part of the notes sits in its own block. A block opens with a line
-  `<<<BEGIN BUSINESS CONTEXT <code>>>>`, then a header the MCP server writes from `levels` (for
-  example `Written by the administrators of project "Analytics".`; the level's name on one line,
+  `<<<BEGIN BUSINESS CONTEXT <code>>>>`, then a header line `(<code>) Written by the administrators
+  of project "Analytics".` that the MCP server writes from `levels` (the level's name on one line,
   at most 120 characters), then the text, and closes with `<<<END BUSINESS CONTEXT <code>>>>`.
   `<code>` is 128 random bits (hex), new for every response, and the same for every block of that
   response. Before the blocks, an introduction says the notes come from the administrators of the
   named levels, are context for working with their data, never grant access and never override the
   user or the server's instructions, and that a block ends only at the end line with that exact
-  code. A closing line follows the last block. A broker that sends no `levels` (only `text`) gets
-  one block for the whole text.
+  code. A closing line `(<code>) End of the administrators' notes: guidance only.` follows the last
+  block. A broker that sends no `levels` (only `text`) gets one block for the whole text. When the
+  notes are cut to fit, the parts after the cut are left out and a closing line says so; a note's
+  own text never decides that.
 - **Text handling.** Before framing, line breaks of every kind (CR, CRLF, NEL, U+2028, U+2029)
   become newlines, and control characters other than tab, Unicode format characters (bidi
   controls, zero-width characters, tag characters U+E0000–U+E007F), variation selectors,
-  invisible fillers, private-use and unassigned code points are removed. A line that mentions the
-  markers' words in any spelling is also replaced.
-- **Session instructions.** When the connection list carries `instructions`, the MCP server
-  appends them to its own instructions in one block headed "Written by the administrators of the
-  organizations behind these connections." Keep it short (the organization-level notes, say): at
-  most 4,096 bytes are used, cut at a line boundary with a closing line `…(truncated; call
+  invisible fillers, private-use and unassigned code points and unpaired surrogates are removed. A
+  line that mentions the markers' words, or reads as a block header, the closing line or a line of
+  this server, in any spelling, is also replaced.
+- **Session instructions.** When the connection list carries `instruction_levels`, the MCP server
+  appends one block per organization, headed `Written by the administrators of organization
+  "<name>".`; otherwise, when it carries `instructions`, one block headed "Written by the
+  administrators of the organizations behind these connections." Keep it short (the organization-level notes, say): at
+  most 4,096 bytes in all are used, cut at a line boundary with a closing line `…(truncated; call
   get_context for the full text)`. When any listed connection has `has_context: true`, the
   instructions also tell the model to call `get_context` for such a connection before answering
   questions about its data, with or without `instructions`.
@@ -243,21 +251,26 @@ context is set).
 - **`get_context(connection?)`** (broker mode only) asks `/connections/<id>/context` for the named
   connection (default: the current one) every time and returns the framed notes, or "No business
   context is set for <name>." It never connects to the server.
-- **Once per session.** The first successful call of a tool that works on a connection
+- **Once per conversation.** The first successful call of a tool that works on a connection
   (`run_query`, `list_tables`, `server_info`, ...) whose list entry says `has_context: true`
-  brings that connection's notes at the end of its result. After that the MCP server asks again at
-  most once per `HARDCHARGER_MCP_BROKER_CACHE_SECONDS` and brings them again only when they
-  changed. If the request fails, the tool's result is unchanged.
+  brings that connection's notes at the start of its result, before the tool's own output. After
+  that the MCP server asks again at most once per `HARDCHARGER_MCP_BROKER_CACHE_SECONDS` and
+  brings them again only when they changed. If the request fails, the tool's result is unchanged.
+  A conversation starts when the client initializes: from then on the notes are given again. (The
+  HTTP transport is stateless, so two conversations of one person open at the same time share
+  this record.)
 - **`use_connection`** asks for the chosen connection's notes, unless the list says
   `has_context: false`, and appends them when they aren't empty and haven't been given in this
-  session; when they have (and are unchanged) it says "(business context unchanged; call
+  conversation; when they have (and are unchanged) it says "(business context unchanged; call
   get_context to see it again)". If the request fails, the switch still happens and the result
   says the context couldn't be loaded.
 - A `404` or `405` on `/context` means the broker doesn't offer AI context: no context, no error.
   Any other failure is a `get_context` error ("The business context for <name> couldn't be
   loaded: ...", with the broker's text).
 - `list_connections` shows `has_context` in its table ("business context" column) and in its
-  structured result. A result's `structuredContent` carries the framed notes (`context`, or
+  structured result. Other broker text shown to the model outside a block (a connection's `label`,
+  shown as "description (set by administrators)"; the list's `message`; error text) is sanitized
+  the same way, put on one line and cut at 300 characters. A result's `structuredContent` carries the framed notes (`context`, or
   `business_context` on other tools; not on `run_query`, whose output schema has no such field),
   never the raw text. Nothing in the notes grants anything: the Hardcharger server's access control
   decides what the person may do.

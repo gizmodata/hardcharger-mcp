@@ -13,6 +13,8 @@
 
 import { z } from "zod";
 
+import { oneLine } from "./ai-context.js";
+
 import {
   type BrokerConfig,
   type ConnectionConfig,
@@ -62,7 +64,21 @@ const listSchema = z.object({
    * behind the listed connections). Optional; anything but a string is ignored.
    */
   instructions: z.string().nullish().catch(undefined),
+  /**
+   * The same notes per organization, each to be shown as its own part. When present it is used
+   * instead of `instructions`; entries that don't fit are skipped.
+   */
+  instruction_levels: z.array(z.unknown()).nullish().catch(undefined),
 });
+
+const instructionLevelSchema = z.object({
+  organization_id: z.string().nullish(),
+  name: z.string(),
+  text: z.string(),
+});
+
+/** Longest broker text shown outside a block (a description, a message, an error). */
+const MAX_DISPLAY_CHARS = 300;
 
 const contextSchema = z.object({
   levels: z
@@ -120,7 +136,7 @@ function brokerDetail(body: unknown): string | undefined {
   if (!body || typeof body !== "object") return undefined;
   for (const key of ["error_description", "message", "detail"]) {
     const value = (body as Record<string, unknown>)[key];
-    if (typeof value === "string" && value.trim() !== "") return value.trim();
+    if (typeof value === "string" && value.trim() !== "") return oneLine(value, MAX_DISPLAY_CHARS) || undefined;
   }
   return undefined;
 }
@@ -137,13 +153,22 @@ export class BrokerClient {
   }
 
   /** The servers the caller may reach. */
-  async listConnections(subjectToken: string): Promise<{ connections: unknown[]; message?: string; instructions?: string }> {
+  async listConnections(subjectToken: string): Promise<{
+    connections: unknown[];
+    message?: string;
+    instructions?: string;
+    instructionLevels?: Array<{ name: string; text: string }>;
+  }> {
     const body = listSchema.safeParse(await this.post("/connections", subjectToken));
     if (!body.success) throw new BrokerError("The connection broker answered the connection list with an unexpected body.");
     return {
       connections: body.data.connections,
-      message: body.data.message ?? undefined,
+      message: body.data.message ? oneLine(body.data.message, MAX_DISPLAY_CHARS) || undefined : undefined,
       instructions: body.data.instructions ?? undefined,
+      instructionLevels: body.data.instruction_levels?.flatMap((raw) => {
+        const level = instructionLevelSchema.safeParse(raw);
+        return level.success ? [{ name: level.data.name, text: level.data.text }] : [];
+      }),
     };
   }
 
@@ -277,6 +302,8 @@ export class BrokeredRegistry extends ConnectionRegistry {
   private emptyMessage: string | undefined;
   /** The broker's AI context for the session's instructions, from the list in use. */
   private brokerInstructions: string | undefined;
+  /** The same per organization, when the broker sends them that way. */
+  private brokerInstructionLevels: Array<{ name: string; text: string }> | undefined;
   /**
    * Per connection id: the fingerprint of the notes last given to the model in this session (none
    * yet when unset), and when the broker was last asked for them.
@@ -323,7 +350,7 @@ export class BrokeredRegistry extends ConnectionRegistry {
   }
 
   private async load(): Promise<void> {
-    let listed: { connections: unknown[]; message?: string; instructions?: string };
+    let listed: Awaited<ReturnType<BrokerClient["listConnections"]>>;
     try {
       listed = await this.broker.listConnections(this.callerToken);
     } catch (err) {
@@ -337,6 +364,7 @@ export class BrokeredRegistry extends ConnectionRegistry {
         this.listedAt = this.now();
         this.emptyMessage = undefined;
         this.brokerInstructions = undefined;
+        this.brokerInstructionLevels = undefined;
         await this.replaceConnections([]);
       } else if (this.listedAt === undefined || this.now() - this.listedAt >= ttl) {
         // It could not say (unreachable, 5xx, a body that isn't a list): the last list stands only
@@ -344,6 +372,7 @@ export class BrokeredRegistry extends ConnectionRegistry {
         // period. The broker's problem is the answer until it lists again.
         if (this.names().length > 0) this.log("[hardcharger-mcp] connection broker: the last list is out of date; closing its connections");
         this.brokerInstructions = undefined;
+        this.brokerInstructionLevels = undefined;
         await this.replaceConnections([]);
       }
       return;
@@ -378,7 +407,7 @@ export class BrokeredRegistry extends ConnectionRegistry {
         queryTimeoutSeconds: this.config.queryTimeoutSeconds,
         resumeTimeoutSeconds: this.config.resumeTimeoutSeconds,
         id: c.id,
-        label: c.label ?? undefined,
+        label: c.label ? oneLine(c.label, MAX_DISPLAY_CHARS) || undefined : undefined,
         allowWrites: c.allow_writes,
         // HARDCHARGER_READ_ONLY is a floor: the broker can require read-only, never lift it.
         readOnly: this.config.readOnly || c.read_only === true,
@@ -389,6 +418,7 @@ export class BrokeredRegistry extends ConnectionRegistry {
     this.lastProblem = undefined;
     this.emptyMessage = listed.message;
     this.brokerInstructions = listed.instructions?.trim() ? listed.instructions : undefined;
+    this.brokerInstructionLevels = listed.instructionLevels;
     this.listedAt = this.now();
     await this.replaceConnections(configs);
   }
@@ -396,6 +426,11 @@ export class BrokeredRegistry extends ConnectionRegistry {
   /** The AI context the broker sent with the list in use, for the session's instructions. */
   instructions(): string | undefined {
     return this.brokerInstructions;
+  }
+
+  /** The same per organization (`instruction_levels`), when the broker sent it. */
+  instructionLevels(): Array<{ name: string; text: string }> | undefined {
+    return this.brokerInstructionLevels;
   }
 
   /** Whether the list in use says any connection has AI context. */
@@ -406,6 +441,14 @@ export class BrokeredRegistry extends ConnectionRegistry {
   /** What this session has given the model of a connection's notes (by broker id). */
   contextState(id: string): { fingerprint?: string; checkedAt: number } | undefined {
     return this.contextSeen.get(id);
+  }
+
+  /**
+   * A new conversation started (the client initialized): the model has none of the notes earlier
+   * conversations were given.
+   */
+  forgetDeliveredContext(): void {
+    this.contextSeen.clear();
   }
 
   /** Records that the broker was asked for a connection's notes now, and what the model has been given. */
