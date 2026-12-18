@@ -294,9 +294,10 @@ broker can't lift it. Table resources are listed, and `server_info` asks a
 server, only for servers the person has already used, so listing never signs in to every server
 they can reach.
 A broker can also give the model *business context*, notes its administrators wrote about their
-data: the organization-level notes join the session's instructions at sign-in (between clear
-BEGIN/END markers, as guidance that grants nothing), `get_context` returns a connection's full
-notes, and `use_connection` brings the chosen connection's along.
+data, shown as guidance that grants nothing, each part in its own marked block: the
+organization-level notes join the session's instructions at sign-in, `get_context` returns a
+connection's full notes, and the first tool call on a connection (or `use_connection`) brings its
+notes once per session.
 The protocol, for anyone writing a broker, is in
 [docs/connection-broker.md](docs/connection-broker.md).
 

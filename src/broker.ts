@@ -75,8 +75,9 @@ const contextSchema = z.object({
 
 /** One connection's AI context as the broker composed it, top level first. */
 export interface BrokeredContext {
-  levels: Array<{ scope: string; name: string }>;
-  /** The composed markdown; empty when no level has a note. */
+  /** One entry per level with a note, top level first (empty when the broker sent none). */
+  levels: Array<{ scope: string; name: string; text: string }>;
+  /** The composed markdown; empty when no level has a note. Used only when `levels` is empty. */
   text: string;
 }
 
@@ -161,7 +162,7 @@ export class BrokerClient {
     const body = contextSchema.safeParse(raw);
     if (!body.success) throw new BrokerError("The connection broker answered the context request with an unexpected body.");
     return {
-      levels: (body.data.levels ?? []).map((l) => ({ scope: l.scope, name: l.name ?? "" })),
+      levels: (body.data.levels ?? []).map((l) => ({ scope: l.scope, name: l.name ?? "", text: l.text ?? "" })),
       text: body.data.text ?? "",
     };
   }
@@ -276,6 +277,11 @@ export class BrokeredRegistry extends ConnectionRegistry {
   private emptyMessage: string | undefined;
   /** The broker's AI context for the session's instructions, from the list in use. */
   private brokerInstructions: string | undefined;
+  /**
+   * Per connection id: the fingerprint of the notes last given to the model in this session (none
+   * yet when unset), and when the broker was last asked for them.
+   */
+  private readonly contextSeen = new Map<string, { fingerprint?: string; checkedAt: number }>();
   private readonly clock: () => number;
 
   constructor(
@@ -390,6 +396,21 @@ export class BrokeredRegistry extends ConnectionRegistry {
   /** The AI context the broker sent with the list in use, for the session's instructions. */
   instructions(): string | undefined {
     return this.brokerInstructions;
+  }
+
+  /** Whether the list in use says any connection has AI context. */
+  anyHasContext(): boolean {
+    return this.names().some((n) => this.configFor(n).hasContext === true);
+  }
+
+  /** What this session has given the model of a connection's notes (by broker id). */
+  contextState(id: string): { fingerprint?: string; checkedAt: number } | undefined {
+    return this.contextSeen.get(id);
+  }
+
+  /** Records that the broker was asked for a connection's notes now, and what the model has been given. */
+  recordContext(id: string, fingerprint: string | undefined): void {
+    this.contextSeen.set(id, { fingerprint, checkedAt: this.now() });
   }
 
   /**

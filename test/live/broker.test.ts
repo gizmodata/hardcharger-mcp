@@ -21,7 +21,7 @@ import { randomBytes } from "node:crypto";
 
 import { SignJWT, exportSPKI, generateKeyPair } from "jose";
 
-import { CONTEXT_BEGIN, CONTEXT_END, CONTEXT_INTRO } from "../../dist/ai-context.js";
+import { CONTEXT_OUTRO, beginMarker, endMarker } from "../../dist/ai-context.js";
 import { parseConfig } from "../../dist/connection.js";
 import { startHttp } from "../../dist/transports.js";
 import { FakeIssuer } from "../helpers/fake-issuer.ts";
@@ -261,6 +261,13 @@ describe("connection broker: per-person identity", () => {
     await target?.stop();
     rmSync(home, { recursive: true, force: true });
   });
+
+  /** The marker code of a framed text. */
+  const codeOf = (text: string): string => {
+    const m = /<<<BEGIN BUSINESS CONTEXT ([0-9a-f]{32})>>>/u.exec(text);
+    assert.ok(m, text);
+    return m[1];
+  };
 
   const whoAmI = async (client: Client, connection?: string) => {
     // server_info never connects: a query does.
@@ -557,21 +564,28 @@ describe("connection broker: per-person identity", () => {
     const kim = await connectAs("kim@example.com");
     // The initialize answer already carries them: the list was asked for that request.
     const instructions = kim.getInstructions() ?? "";
+    const code = codeOf(instructions);
     assert.ok(
-      instructions.endsWith(`\n\n${CONTEXT_INTRO}\n${CONTEXT_BEGIN}\n${orgNotes}\n${CONTEXT_END}`),
+      instructions.endsWith(
+        `\n${beginMarker(code)}\nWritten by the administrators of the organizations behind these connections.\n${orgNotes}\n${endMarker(code)}\n${CONTEXT_OUTRO}`,
+      ),
       instructions,
     );
+    assert.match(instructions, /call get_context for such a connection/u, "and point at get_context");
 
     const got = await call(kim, "get_context", { connection: "analytics" });
     assert.equal(got.isError, undefined, textOf(got));
     const shown = textOf(got);
+    const shownCode = codeOf(shown);
+    assert.notEqual(shownCode, code, "a new code per response");
     assert.match(shown, /Orders live in memory\.main\.orders\./u);
-    assert.equal(shown.split(CONTEXT_END).length - 1, 1, "the broker's marker line can't end the block");
-    assert.ok(shown.endsWith(`still inside\n${CONTEXT_END}`));
+    assert.equal(shown.split("\n").filter((l) => l === endMarker(shownCode)).length, 1, "the broker's marker line can't end the block");
+    assert.ok(shown.endsWith(`still inside\n${endMarker(shownCode)}\n${CONTEXT_OUTRO}`));
     assert.equal(mints.get("kim@example.com") ?? 0, 0, "reading the context never signs in to the server");
 
+    // Already given in this session: use_connection doesn't repeat it.
     const switched = await call(kim, "use_connection", { name: "analytics" });
-    assert.match(textOf(switched), /^Current connection is now "analytics".*\n\nBusiness context for "analytics"/su);
+    assert.match(textOf(switched), /^Current connection is now "analytics".*\n\n\(business context unchanged; call get_context to see it again\)$/su);
     const asked = contextRequests.length;
     const plain = await call(kim, "use_connection", { name: "finance" });
     assert.equal(textOf(plain).split("\n").length, 1, "nothing appended where the list says there is none");
@@ -586,11 +600,27 @@ describe("connection broker: per-person identity", () => {
     assert.match(textOf(await call(kim, "get_context", { connection: "analytics" })), /Unknown connection "analytics"/u);
   });
 
+  it("brings a connection's notes with the first query on it, once", async () => {
+    access.set("mia@example.com", {
+      servers: { analytics: false },
+      context: { instructions: null, byServer: { analytics: "# Cluster: analytics\nOrders live in memory.main.orders." } },
+    });
+    const mia = await connectAs("mia@example.com");
+    assert.match(mia.getInstructions() ?? "", /call get_context for such a connection/u);
+    const first = await call(mia, "run_query", { sql: "SELECT count(*) AS n FROM orders" });
+    assert.equal(first.isError, undefined, textOf(first));
+    assert.match(textOf(first), /\| n \|[\s\S]*Business context for "analytics":[\s\S]*Orders live in memory\.main\.orders\./u);
+    const second = await call(mia, "run_query", { sql: "SELECT 1 AS one" });
+    assert.equal(second.isError, undefined, textOf(second));
+    assert.doesNotMatch(textOf(second), /Business context/u);
+    assert.equal(contextRequests.filter((r) => r.startsWith("mia@example.com ")).length, 2, "asked per call while the cache period is 0 s");
+  });
+
   it("works with a broker that has no AI context: 2.7.0's instructions, and get_context says none is set", async () => {
     access.set("leo@example.com", { servers: { analytics: false } });
     const leo = await connectAs("leo@example.com");
     const instructions = leo.getInstructions() ?? "";
-    assert.ok(!instructions.includes(CONTEXT_BEGIN), instructions);
+    assert.doesNotMatch(instructions, /BUSINESS CONTEXT|get_context/u, instructions);
     assert.ok(instructions.endsWith("get the user's confirmation."), instructions);
     const got = await call(leo, "get_context");
     assert.equal(got.isError, undefined, textOf(got));

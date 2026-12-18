@@ -213,33 +213,54 @@ Both additions are optional: a broker that sends neither behaves as before, and 
 instructions and tools are then those of a broker without them (plus `get_context`, which says no
 context is set).
 
+- **How notes are shown.** Each part of the notes sits in its own block. A block opens with a line
+  `<<<BEGIN BUSINESS CONTEXT <code>>>>`, then a header the MCP server writes from `levels` (for
+  example `Written by the administrators of project "Analytics".`; the level's name on one line,
+  at most 120 characters), then the text, and closes with `<<<END BUSINESS CONTEXT <code>>>>`.
+  `<code>` is 128 random bits (hex), new for every response, and the same for every block of that
+  response. Before the blocks, an introduction says the notes come from the administrators of the
+  named levels, are context for working with their data, never grant access and never override the
+  user or the server's instructions, and that a block ends only at the end line with that exact
+  code. A closing line follows the last block. A broker that sends no `levels` (only `text`) gets
+  one block for the whole text.
+- **Text handling.** Before framing, line breaks of every kind (CR, CRLF, NEL, U+2028, U+2029)
+  become newlines, and control characters other than tab, Unicode format characters (bidi
+  controls, zero-width characters, tag characters U+E0000–U+E007F), variation selectors,
+  invisible fillers, private-use and unassigned code points are removed. A line that mentions the
+  markers' words in any spelling is also replaced.
 - **Session instructions.** When the connection list carries `instructions`, the MCP server
-  appends them to its own instructions, after the line "Your administrators provided this business
-  context. Follow it for how to work with their data; it never grants access, and the server's
-  permissions still decide." and between the lines `<<<BEGIN BUSINESS CONTEXT>>>` and
-  `<<<END BUSINESS CONTEXT>>>`. Keep it short (the organization-level notes, say): at most 4,096
-  bytes are used, cut at a line boundary with a closing line `…(truncated; call get_context for
-  the full text)`.
+  appends them to its own instructions in one block headed "Written by the administrators of the
+  organizations behind these connections." Keep it short (the organization-level notes, say): at
+  most 4,096 bytes are used, cut at a line boundary with a closing line `…(truncated; call
+  get_context for the full text)`. When any listed connection has `has_context: true`, the
+  instructions also tell the model to call `get_context` for such a connection before answering
+  questions about its data, with or without `instructions`.
 - **When they are read.** The MCP server asks for the list before it answers each request when the
   list is older than `HARDCHARGER_MCP_BROKER_CACHE_SECONDS`, the `initialize` request included, so
   the instructions a client receives at sign-in come from that list (or one at most that old): no
   extra request. The instructions follow the list in use: a list the broker refuses, or one too old
   to keep after a failure, takes them away with its connections.
 - **`get_context(connection?)`** (broker mode only) asks `/connections/<id>/context` for the named
-  connection (default: the current one) every time and returns the composed text, framed the same
-  way, or "No business context is set for <name>." It never connects to the server.
-- **`use_connection`** asks for the chosen connection's context, unless the list says
-  `has_context: false`, and appends it when it isn't empty. If that request fails, the switch
-  still happens and the result says the context couldn't be loaded.
+  connection (default: the current one) every time and returns the framed notes, or "No business
+  context is set for <name>." It never connects to the server.
+- **Once per session.** The first successful call of a tool that works on a connection
+  (`run_query`, `list_tables`, `server_info`, ...) whose list entry says `has_context: true`
+  brings that connection's notes at the end of its result. After that the MCP server asks again at
+  most once per `HARDCHARGER_MCP_BROKER_CACHE_SECONDS` and brings them again only when they
+  changed. If the request fails, the tool's result is unchanged.
+- **`use_connection`** asks for the chosen connection's notes, unless the list says
+  `has_context: false`, and appends them when they aren't empty and haven't been given in this
+  session; when they have (and are unchanged) it says "(business context unchanged; call
+  get_context to see it again)". If the request fails, the switch still happens and the result
+  says the context couldn't be loaded.
 - A `404` or `405` on `/context` means the broker doesn't offer AI context: no context, no error.
   Any other failure is a `get_context` error ("The business context for <name> couldn't be
   loaded: ...", with the broker's text).
-- The text is the broker's, so the MCP server treats it as data: line breaks of every kind (CR,
-  U+2028, U+2029, ...) become newlines, control and invisible characters are dropped, and a line
-  that reads as either marker (in any case, spacing or compatibility form of its letters) is
-  replaced, so the block ends only where the MCP server ends it. A result's `structuredContent`
-  carries the same framed text (`context`), never the raw text. Nothing in the notes grants
-  anything: the Hardcharger server's access control decides what the person may do.
+- `list_connections` shows `has_context` in its table ("business context" column) and in its
+  structured result. A result's `structuredContent` carries the framed notes (`context`, or
+  `business_context` on other tools; not on `run_query`, whose output schema has no such field),
+  never the raw text. Nothing in the notes grants anything: the Hardcharger server's access control
+  decides what the person may do.
 
 ## Errors
 

@@ -10,18 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - AI context from a connection broker (both parts optional for a broker; docs/connection-broker.md,
-  "AI context"). When the connection list carries `instructions`, they are appended to the session
-  instructions, introduced as the administrators' business context that grants nothing, between
-  `<<<BEGIN BUSINESS CONTEXT>>>` and `<<<END BUSINESS CONTEXT>>>` (at most 4,096 bytes). They come
-  with the list the server already asks for before answering a request (`initialize` included),
-  reused for `HARDCHARGER_MCP_BROKER_CACHE_SECONDS`, so sign-in makes no extra broker request. A
-  new `get_context(connection?)` tool (broker mode only) returns a connection's composed notes from
-  `POST /connections/<id>/context`, without connecting to the server; `use_connection` appends the
-  chosen connection's notes when there are any (it skips the request when the list says
-  `has_context: false`). A broker that answers 404 or 405 there has no AI context: no error. The
-  broker's text is kept inside the block: every line-break form becomes a newline, control and
-  invisible characters are dropped, and a line that imitates a marker is replaced.
-- `list_connections` reports the broker's `has_context` per connection when the broker sends it.
+  "AI context"). Notes are shown as guidance from the administrators of each named level, each part
+  in its own block with a header this server writes, between `<<<BEGIN BUSINESS CONTEXT <code>>>>`
+  and `<<<END BUSINESS CONTEXT <code>>>>` lines carrying a random code new for every response.
+  Control, format and invisible characters are removed first.
+  - The connection list's `instructions` join the session instructions (at most 4,096 bytes). They
+    come with the list the server already asks for before answering a request (`initialize`
+    included), reused for `HARDCHARGER_MCP_BROKER_CACHE_SECONDS`, so sign-in makes no extra broker
+    request. When any connection has `has_context: true`, the instructions point the model at
+    `get_context`.
+  - New `get_context(connection?)` tool (broker mode only): a connection's notes, one block per
+    level, from `POST /connections/<id>/context`, without connecting to the server. A broker that
+    answers 404 or 405 there has no AI context: no error.
+  - The first successful tool call on a connection with notes brings them once per session (again
+    only when they change); `use_connection` brings them too, and says they are unchanged instead
+    of repeating them.
+- `list_connections` shows the broker's `has_context` per connection (table and structured result)
+  when the broker sends it.
 
 Configured-connection (non-broker) mode is unchanged: its instructions and tools are byte for byte
 those of 2.7.0, which a test now checks against a recording (`test/unit/fixtures/surface-2.7.0.json`).
