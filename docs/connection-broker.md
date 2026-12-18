@@ -231,10 +231,13 @@ context is set).
   own text never decides that.
 - **Text handling.** Before framing, line breaks of every kind (CR, CRLF, NEL, U+2028, U+2029)
   become newlines, and control characters other than tab, Unicode format characters (bidi
-  controls, zero-width characters, tag characters U+E0000–U+E007F), variation selectors,
-  invisible fillers, private-use and unassigned code points and unpaired surrogates are removed. A
-  line that mentions the markers' words, or reads as a block header, the closing line or a line of
-  this server, in any spelling, is also replaced.
+  overrides and isolates, zero-width space, tag characters U+E0000–U+E007F, ...), variation
+  selectors, invisible fillers, private-use and unassigned code points and unpaired surrogates are
+  removed. Kept, because writing needs them: zero width joiner and non-joiner (U+200D, U+200C) and
+  the direction marks U+200E, U+200F and U+061C. A line that looks like one of the MCP server's own
+  lines (one holding `<<<` or `>>>`, a 32-hex code in parentheses, a header or closing line in its
+  phrasing, or a line starting `[hardcharger-mcp]`) is replaced; prose that only mentions such
+  words is kept.
 - **Session instructions.** When the connection list carries `instruction_levels`, the MCP server
   appends one block per organization, headed `Written by the administrators of organization
   "<name>".`; otherwise, when it carries `instructions`, one block headed "Written by the
@@ -256,9 +259,12 @@ context is set).
   brings that connection's notes at the start of its result, before the tool's own output. After
   that the MCP server asks again at most once per `HARDCHARGER_MCP_BROKER_CACHE_SECONDS` and
   brings them again only when they changed. If the request fails, the tool's result is unchanged.
-  A conversation starts when the client initializes: from then on the notes are given again. (The
-  HTTP transport is stateless, so two conversations of one person open at the same time share
-  this record.)
+  A conversation starts when the client initializes: from then on the notes are given again. This
+  record is kept per person and per MCP server process: two conversations of one person open at
+  the same time share it, and with several replicas behind a load balancer the replica that
+  answers a new conversation's first tool call may still hold an earlier conversation's record.
+  So the first tool call usually brings the notes, not always; `get_context` always does, and the
+  session instructions tell the model to call it.
 - **`use_connection`** asks for the chosen connection's notes, unless the list says
   `has_context: false`, and appends them when they aren't empty and haven't been given in this
   conversation; when they have (and are unchanged) it says "(business context unchanged; call

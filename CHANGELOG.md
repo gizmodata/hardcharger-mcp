@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "AI context"). Notes are shown as guidance from the administrators of each named level, each part
   in its own block with a header this server writes, between `<<<BEGIN BUSINESS CONTEXT <code>>>>`
   and `<<<END BUSINESS CONTEXT <code>>>>` lines carrying a random code new for every response.
-  Control, format and invisible characters are removed first.
+  Control, format and invisible characters are removed first (zero width joiner and non-joiner and
+  the direction marks are kept), and lines that look like the server's own lines are replaced.
   - The connection list's `instructions` join the session instructions (at most 4,096 bytes), one
     block per organization when the broker sends `instruction_levels`. They
     come with the list the server already asks for before answering a request (`initialize`

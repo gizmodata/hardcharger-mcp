@@ -62,6 +62,13 @@ export function contextOutro(code: string): string {
 /** Format characters, private-use and unassigned code points, and fillers and selectors that render as nothing. */
 const INVISIBLE =
   /\p{Cf}|\p{Co}|\p{Cn}|\u034f|\u115f|\u1160|\u17b4|\u17b5|[\u180b-\u180f]|\u2800|\u3164|\uffa0|\u{133fc}|\u{16fe4}|\u{1d159}|[\ufe00-\ufe0f]|[\u{e0000}-\u{e0fff}]/gu;
+/**
+ * Format characters that ordinary writing needs, kept: zero width joiner and non-joiner (compound
+ * emoji, Persian and Indic spelling) and the direction marks (mixed right-to-left and Latin text).
+ * Bidi overrides and isolates are still removed.
+ */
+const WRITING_MARKS = new Set(["\u200c", "\u200d", "\u200e", "\u200f", "\u061c"]);
+
 /** A UTF-16 surrogate without its pair (matched without the u flag, which would never see one). */
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 /** Control characters other than tab and newline. */
@@ -77,7 +84,7 @@ export function sanitizeContext(text: string): string {
   return text
     .replace(LONE_SURROGATE, "")
     .replace(/\r\n?|[\u0085\u2028\u2029]/gu, "\n")
-    .replace(INVISIBLE, "")
+    .replace(INVISIBLE, (ch) => (WRITING_MARKS.has(ch) ? ch : ""))
     .replace(CONTROL, "");
 }
 
@@ -87,20 +94,32 @@ export function oneLine(text: string, maxChars: number): string {
   return chars.length > maxChars ? `${chars.slice(0, maxChars - 1).join("")}…` : chars.join("");
 }
 
-/** A line that mentions the markers' words in any spelling (letters only, compatibility forms folded). */
+/** A header line as this server writes it (without its code). */
+const HEADER_FORM =
+  /^written by the administrators of (organization|project|environment|project environment|server)( ".*")?\.?$|^written by (the )?administrators of (the organizations behind these connections|this connection's levels)\.?$/u;
+/** The closing line as this server writes it (without its code). */
+const CLOSING_FORM = /^\(?end of the administrators' notes(: guidance only)?\.?\)?$/u;
+
+/**
+ * A line that looks like one of this server's own lines: a marker (`<<<`, `>>>`), a line carrying
+ * a 32-hex code in parentheses, a block header or the closing line in this server's phrasing, or
+ * a log-style `[hardcharger-mcp]` line. Compatibility forms are folded first; prose that merely
+ * mentions the words stays.
+ */
 function resemblesMarker(line: string): boolean {
-  const letters = line.normalize("NFKC").toLowerCase().replace(/[^a-z]/gu, "");
+  const folded = line.replace(/[\u200c-\u200f\u061c]/gu, "").normalize("NFKC").toLowerCase().trim();
   return (
-    letters.includes("businesscontext") ||
-    letters.includes("endoftheadministratorsnotes") ||
-    letters.includes("writtenbytheadministratorsof") ||
-    letters.startsWith("hardchargermcp")
+    /<<<|>>>/u.test(folded) ||
+    /\(\s*[0-9a-f]{32}\s*\)/u.test(folded) ||
+    HEADER_FORM.test(folded) ||
+    CLOSING_FORM.test(folded) ||
+    /^\[\s*hardcharger[\s_-]*mcp/u.test(folded)
   );
 }
 
 /**
- * The text of a block: sanitized, and any line that mentions the markers' words replaced. The
- * random code is what bounds a block; this is a second layer.
+ * The text of a block: sanitized, and any line that looks like one of this server's own lines
+ * replaced. The random code is what bounds a block; this is a second layer.
  */
 export function neutralizeContext(text: string): string {
   return sanitizeContext(text)
