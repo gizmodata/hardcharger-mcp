@@ -69,6 +69,9 @@ const INVISIBLE =
  */
 const WRITING_MARKS = new Set(["\u200c", "\u200d", "\u200e", "\u200f", "\u061c"]);
 
+/** A run of writing marks, kept as its first mark only. */
+const MARK_RUN = /(\u200c|\u200d|\u200e|\u200f|\u061c)(?:\u200c|\u200d|\u200e|\u200f|\u061c)+/gu;
+
 /** A UTF-16 surrogate without its pair (matched without the u flag, which would never see one). */
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 /** Control characters other than tab and newline. */
@@ -85,7 +88,13 @@ export function sanitizeContext(text: string): string {
     .replace(LONE_SURROGATE, "")
     .replace(/\r\n?|[\u0085\u2028\u2029]/gu, "\n")
     .replace(INVISIBLE, (ch) => (WRITING_MARKS.has(ch) ? ch : ""))
+    .replace(MARK_RUN, "$1")
     .replace(CONTROL, "");
+}
+
+/** Whether text has anything visible once sanitized (writing marks and whitespace alone don't count). */
+export function hasVisibleText(text: string): boolean {
+  return sanitizeContext(text).replace(/\u200c|\u200d|\u200e|\u200f|\u061c|\s/gu, "") !== "";
 }
 
 /** Broker text shown outside a block (a connection's description, a message): sanitized, one line, capped. */
@@ -144,8 +153,17 @@ export function capContext(text: string, maxBytes: number, truncatedLine: string
 }
 
 /** A level's name for a header: one line, no control or invisible characters, quotes swapped, capped. */
+/** Words a name must not hold: they would read as a claim about who wrote or approved a block. */
+const AUTHORSHIP_WORDS = ["administratorsof", "writtenby", "approvedby", "reviewedby", "onbehalfof", "businesscontext"];
+
+/**
+ * A level's name for a header: one line, cleaned, capped, without quotes. A name that reads as an
+ * authorship claim is not shown.
+ */
 export function headerName(name: string): string {
-  return oneLine(neutralizeContext(name), MAX_NAME_CHARS).replace(/"/gu, "'");
+  const shown = oneLine(neutralizeContext(name), MAX_NAME_CHARS).replace(/["'`\u2018\u2019\u201c\u201d]/gu, "").trim();
+  const letters = shown.replace(/\u200c|\u200d|\u200e|\u200f|\u061c/gu, "").normalize("NFKC").toLowerCase().replace(/[^a-z]/gu, "");
+  return AUTHORSHIP_WORDS.some((w) => letters.includes(w)) ? "[name not shown]" : shown;
 }
 
 const SCOPE_WORDS: Record<string, string> = {
@@ -165,14 +183,14 @@ export interface ContextPart {
 /** The parts of one connection's notes: one per level from `levels`, or the composed `text` alone. */
 export function contextParts(context: BrokeredContext): ContextPart[] {
   const parts = context.levels
-    .filter((l) => l.text.trim() !== "")
+    .filter((l) => hasVisibleText(l.text))
     .map((l) => {
       const scope = SCOPE_WORDS[l.scope] ?? headerName(l.scope.replace(/_/gu, " "));
       const name = headerName(l.name);
       return { header: `Written by the administrators of ${scope}${name ? ` "${name}"` : ""}.`, text: l.text };
     });
   if (parts.length > 0) return parts;
-  if (context.levels.length === 0 && context.text.trim() !== "") {
+  if (context.levels.length === 0 && hasVisibleText(context.text)) {
     return [{ header: "Written by administrators of this connection's levels.", text: context.text }];
   }
   return [];
@@ -182,13 +200,13 @@ export function contextParts(context: BrokeredContext): ContextPart[] {
 export function instructionParts(levels: Array<{ name: string; text: string }> | undefined, text: string | undefined): ContextPart[] {
   if (levels !== undefined) {
     return levels
-      .filter((l) => l.text.trim() !== "")
+      .filter((l) => hasVisibleText(l.text))
       .map((l) => {
         const name = headerName(l.name);
         return { header: `Written by the administrators of organization${name ? ` "${name}"` : ""}.`, text: l.text };
       });
   }
-  if (text !== undefined && text.trim() !== "") {
+  if (text !== undefined && hasVisibleText(text)) {
     return [{ header: "Written by the administrators of the organizations behind these connections.", text }];
   }
   return [];

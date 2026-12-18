@@ -220,7 +220,8 @@ context is set).
 - **How notes are shown.** Each part of the notes sits in its own block. A block opens with a line
   `<<<BEGIN BUSINESS CONTEXT <code>>>>`, then a header line `(<code>) Written by the administrators
   of project "Analytics".` that the MCP server writes from `levels` (the level's name on one line,
-  at most 120 characters), then the text, and closes with `<<<END BUSINESS CONTEXT <code>>>>`.
+  at most 120 characters, without quotes; a name that reads as a claim of authorship or approval
+  is shown as `[name not shown]`), then the text, and closes with `<<<END BUSINESS CONTEXT <code>>>>`.
   `<code>` is 128 random bits (hex), new for every response, and the same for every block of that
   response. Before the blocks, an introduction says the notes come from the administrators of the
   named levels, are context for working with their data, never grant access and never override the
@@ -234,7 +235,8 @@ context is set).
   overrides and isolates, zero-width space, tag characters U+E0000–U+E007F, ...), variation
   selectors, invisible fillers, private-use and unassigned code points and unpaired surrogates are
   removed. Kept, because writing needs them: zero width joiner and non-joiner (U+200D, U+200C) and
-  the direction marks U+200E, U+200F and U+061C. A line that looks like one of the MCP server's own
+  the direction marks U+200E, U+200F and U+061C, a run of them collapsed to one; a note with
+  nothing else visible counts as empty. A line that looks like one of the MCP server's own
   lines (one holding `<<<` or `>>>`, a 32-hex code in parentheses, a header or closing line in its
   phrasing, or a line starting `[hardcharger-mcp]`) is replaced; prose that only mentions such
   words is kept.
