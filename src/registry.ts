@@ -46,6 +46,8 @@ export interface ConnectionSummary {
   allow_writes: boolean;
   /** Configured requirement, including before the lazy connection is opened. */
   read_only_required: boolean;
+  /** Brokered connections whose broker said: whether it holds AI context for this server (get_context). */
+  has_context?: boolean;
 }
 
 export interface RegistryOptions {
@@ -128,6 +130,7 @@ export class ConnectionRegistry {
         // Same server: keep the session, take the broker's latest description and write setting.
         existing.config.label = c.label;
         existing.config.allowWrites = c.allowWrites;
+        existing.config.hasContext = c.hasContext;
         kept.set(c.name.toLowerCase(), existing);
       }
     }
@@ -281,6 +284,7 @@ export class ConnectionRegistry {
       };
       if (c.config.id !== undefined) summary.id = c.config.id;
       if (c.config.label !== undefined) summary.label = c.config.label;
+      if (c.config.hasContext !== undefined) summary.has_context = c.config.hasContext;
       return summary;
     });
   }

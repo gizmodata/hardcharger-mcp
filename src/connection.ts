@@ -95,6 +95,11 @@ export interface ConnectionConfig {
    * server-wide setting alone decides.
    */
   allowWrites?: boolean;
+  /**
+   * Brokered connections: whether the broker holds AI context for this server (its list's
+   * `has_context`). Unset: the broker didn't say.
+   */
+  hasContext?: boolean;
   /** Brokered connections: the per-user sign-in tokens (token_exchange grant). */
   tokenSource?: TokenSource;
 }

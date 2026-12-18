@@ -7,7 +7,14 @@ import { z } from "zod";
 import type { Connection } from "@gizmodata/hardcharger";
 import type { Table } from "apache-arrow";
 
-import { BrokeredRegistry } from "./broker.js";
+import {
+  INSTRUCTIONS_TRUNCATED,
+  MAX_CONTEXT_BYTES,
+  MAX_INSTRUCTIONS_BYTES,
+  RESULT_TRUNCATED,
+  frameContext,
+} from "./ai-context.js";
+import { BrokeredRegistry, type BrokeredContext } from "./broker.js";
 import { HardchargerConnection, QueryTimeoutError, errorCode, type McpConfig } from "./connection.js";
 import type { AuthenticatedUser } from "./oauth.js";
 import type { SessionInfo } from "./sessions.js";
@@ -48,6 +55,10 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
   const multi = registry.names().length > 1;
   const scope = transport === "http" && !perUser ? " Session state (USE, use_connection) is shared by every client of this server." : "";
   if (registry instanceof BrokeredRegistry) {
+    // The broker's AI context comes with the person's connection list, which the HTTP transport
+    // loads (or reuses, within HARDCHARGER_MCP_BROKER_CACHE_SECONDS) before building this server
+    // for each request, initialize included: no extra broker request.
+    const context = registry.instructions();
     return (
       "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. " +
       "The connections are the Hardcharger servers the signed-in user can reach, and every statement runs as that user: " +
@@ -59,7 +70,8 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
       "results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating " +
       "them into SQL. list_connections shows read_only_required for connections that require server enforcement. " +
       "A connection accepts writes only where list_connections shows allow_writes; before running a " +
-      "write, say what it will change and get the user's confirmation."
+      "write, say what it will change and get the user's confirmation." +
+      (context ? `\n\n${frameContext(context, MAX_INSTRUCTIONS_BYTES, INSTRUCTIONS_TRUNCATED)}` : "")
     );
   }
   return (
@@ -79,6 +91,13 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
         "list_connections shows them."
       : "")
   );
+}
+
+/** A connection's AI context as tool-result text (framed), or null when none is set. */
+function contextBlock(name: string, context: BrokeredContext | null): string | null {
+  if (!context || context.text.trim() === "") return null;
+  const levels = context.levels.map((l) => l.scope.replace(/_/gu, " ")).join(", ");
+  return `Business context for "${name}"${levels ? ` (${levels})` : ""}:\n${frameContext(context.text, MAX_CONTEXT_BYTES, RESULT_TRUNCATED)}`;
 }
 
 /** Result envelope metadata so a client can tell which build answered without calling server_info. */
@@ -369,13 +388,53 @@ export function createServer(ctx: ServerContext): McpServer {
     tool(async ({ name }) => {
       const canonical = registry.use(name);
       const c = registry.configFor(canonical);
-      return text(`Current connection is now "${canonical}" (${c.host}:${c.port}).`, {
-        current: canonical,
-        host: c.host,
-        port: c.port,
-      });
+      const switched = `Current connection is now "${canonical}" (${c.host}:${c.port}).`;
+      const structured = { current: canonical, host: c.host, port: c.port };
+      // Brokered: the chosen server's AI context comes along, unless the list said it has none.
+      if (!(registry instanceof BrokeredRegistry) || c.hasContext === false) return text(switched, structured);
+      let block: string | null;
+      try {
+        block = contextBlock(canonical, (await registry.context(canonical)).context);
+      } catch (err) {
+        return text(
+          `${switched}\n\n(Its business context couldn't be loaded: ${describeError(err, redact)} Call get_context to try again.)`,
+          structured,
+        );
+      }
+      return block ? text(`${switched}\n\n${block}`, { ...structured, context: block }) : text(switched, structured);
     }),
   );
+
+  if (registry instanceof BrokeredRegistry) {
+    server.registerTool(
+      "get_context",
+      {
+        title: "Get business context",
+        description:
+          "Returns the business context your administrators wrote for a connection (notes for its organization, " +
+          "project, environment and server, top level first): guidance on how to work with their data. It never " +
+          "grants access. Does not connect to the server.",
+        inputSchema: jsonSchema2020({ connection: connectionArg }),
+        annotations: { readOnlyHint: true, idempotentHint: true },
+      },
+      tool(async ({ connection }) => {
+        let found: Awaited<ReturnType<BrokeredRegistry["context"]>>;
+        const name = registry.get(connection).config.name;
+        try {
+          found = await registry.context(name);
+        } catch (err) {
+          throw new Error(`The business context for "${name}" couldn't be loaded: ${describeError(err, redact)}`, { cause: err });
+        }
+        const block = contextBlock(name, found.context);
+        if (!block) return text(`No business context is set for ${name}.`, { connection: name, levels: [], context: null });
+        return text(block, {
+          connection: name,
+          levels: found.context?.levels ?? [],
+          context: block,
+        });
+      }),
+    );
+  }
 
   server.registerTool(
     "list_catalogs",

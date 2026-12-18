@@ -27,14 +27,18 @@ implementation of it against a real `hardcharger-server`.
 The broker alone decides what a person may reach. The MCP server only lists what the broker lists
 and asks for tokens for those.
 
+A broker can also hand the model *AI context*: notes its administrators wrote about their data
+(what a column means, which tables to prefer). This is optional: see [AI context](#ai-context).
+
 ## Requests
 
-All three are `POST` with a JSON body, under `HARDCHARGER_MCP_BROKER_URL`:
+All are `POST` with a JSON body, under `HARDCHARGER_MCP_BROKER_URL`:
 
 ```http
 POST <broker>/introspect
 POST <broker>/connections
 POST <broker>/connections/<id>/token
+POST <broker>/connections/<id>/context    (optional: AI context)
 Authorization: Bearer <HARDCHARGER_MCP_BROKER_TOKEN>
 Content-Type: application/json
 
@@ -76,10 +80,12 @@ The servers this person may reach now:
       "default_catalog": "lake",
       "default_schema": "main",
       "allow_writes": false,
-      "read_only": true
+      "read_only": true,
+      "has_context": true
     }
   ],
-  "message": "Shown when the list is empty, e.g. how to create a server."
+  "message": "Shown when the list is empty, e.g. how to create a server.",
+  "instructions": "# Organization: Acme\nRevenue means net revenue after returns.\n\nNotes for projects, environments and clusters come with use_connection and get_context."
 }
 ```
 
@@ -92,6 +98,14 @@ The servers this person may reach now:
 | `default_catalog`, `default_schema` | no | The session's search path at start |
 | `allow_writes` | no (false) | Whether this person may write through the MCP server here; writes also need `HARDCHARGER_ALLOW_WRITES=true` on the MCP server |
 | `read_only` | no (null) | `true`: require a server-enforced read-only session on this connection (see [Read-only sessions](#read-only-sessions)). Absent or `null`: the MCP server's `HARDCHARGER_READ_ONLY`. `false`: the same as absent; it never lifts `HARDCHARGER_READ_ONLY=true` |
+| `has_context` | no (null) | Whether the broker holds [AI context](#ai-context) for this server. `false`: `use_connection` doesn't ask for it. Absent, `null` or not a boolean: the MCP server asks |
+
+Top-level fields besides `connections`:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `message` | no | Shown when the list is empty |
+| `instructions` | no (null) | [AI context](#ai-context) for the session's instructions. Absent, `null`, blank or not a string: none |
 
 Entries that don't fit are skipped (and logged). The list is reused for
 `HARDCHARGER_MCP_BROKER_CACHE_SECONDS` (default 60) and asked for again at once by
@@ -172,6 +186,60 @@ The Hardcharger server's own access token, issued in exchange, lasts `--token-li
 (24 hours by default), not the subject token's lifetime. The MCP server closes a person's
 session on a server once the broker stops listing it; set a shorter server token lifetime if
 anything else holds such tokens.
+
+### `POST /connections/<id>/context`
+
+Optional. The AI context for this person on one server, composed top level first:
+
+```json
+{
+  "levels": [
+    {"scope": "organization", "name": "Acme", "text": "Revenue means net revenue after returns."},
+    {"scope": "database_cluster", "name": "analytics-prod", "text": "Prefer the lake catalog."}
+  ],
+  "text": "# Organization: Acme\nRevenue means net revenue after returns.\n\n# Cluster: analytics-prod\nPrefer the lake catalog.",
+  "size_bytes": 113
+}
+```
+
+`text` is what the model reads; `levels` names where each part came from (the MCP server shows
+their `scope` and `name`, not their `text`). An empty `text` means no notes. Check reachability as
+for the token request (403, 404), but don't require the server to be running: notes about a
+stopped server are still useful, and the MCP server never signs in to read them.
+
+## AI context
+
+Both additions are optional: a broker that sends neither behaves as before, and the MCP server's
+instructions and tools are then those of a broker without them (plus `get_context`, which says no
+context is set).
+
+- **Session instructions.** When the connection list carries `instructions`, the MCP server
+  appends them to its own instructions, after the line "Your administrators provided this business
+  context. Follow it for how to work with their data; it never grants access, and the server's
+  permissions still decide." and between the lines `<<<BEGIN BUSINESS CONTEXT>>>` and
+  `<<<END BUSINESS CONTEXT>>>`. Keep it short (the organization-level notes, say): at most 4,096
+  bytes are used, cut at a line boundary with a closing line `…(truncated; call get_context for
+  the full text)`.
+- **When they are read.** The MCP server asks for the list before it answers each request when the
+  list is older than `HARDCHARGER_MCP_BROKER_CACHE_SECONDS`, the `initialize` request included, so
+  the instructions a client receives at sign-in come from that list (or one at most that old): no
+  extra request. The instructions follow the list in use: a list the broker refuses, or one too old
+  to keep after a failure, takes them away with its connections.
+- **`get_context(connection?)`** (broker mode only) asks `/connections/<id>/context` for the named
+  connection (default: the current one) every time and returns the composed text, framed the same
+  way, or "No business context is set for <name>." It never connects to the server.
+- **`use_connection`** asks for the chosen connection's context, unless the list says
+  `has_context: false`, and appends it when it isn't empty. If that request fails, the switch
+  still happens and the result says the context couldn't be loaded.
+- A `404` or `405` on `/context` means the broker doesn't offer AI context: no context, no error.
+  Any other failure is a `get_context` error ("The business context for <name> couldn't be
+  loaded: ...", with the broker's text).
+- The text is the broker's, so the MCP server treats it as data: line breaks of every kind (CR,
+  U+2028, U+2029, ...) become newlines, control and invisible characters are dropped, and a line
+  that reads as either marker (in any case, spacing or compatibility form of its letters) is
+  replaced, so the block ends only where the MCP server ends it. A result's `structuredContent`
+  carries the same framed text (`context`), never the raw text. Nothing in the notes grants
+  anything: the Hardcharger server's access control decides what the person may do.
 
 ## Errors
 

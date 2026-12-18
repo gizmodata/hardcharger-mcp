@@ -46,13 +46,39 @@ const connectionSchema = z.object({
    * server's own HARDCHARGER_READ_ONLY. `false` never lifts that setting (it is a floor).
    */
   read_only: z.boolean().nullish(),
+  /**
+   * Whether the broker holds AI context (business notes) for this connection. A hint only: a
+   * value that isn't a boolean is ignored, never a reason to skip the entry.
+   */
+  has_context: z.boolean().nullish().catch(undefined),
 });
 
 const listSchema = z.object({
   connections: z.array(z.unknown()),
   /** Shown to the caller when the list is empty (e.g. how to create a server). */
   message: z.string().nullish(),
+  /**
+   * AI context for the session's instructions (the administrators' notes for the organizations
+   * behind the listed connections). Optional; anything but a string is ignored.
+   */
+  instructions: z.string().nullish().catch(undefined),
 });
+
+const contextSchema = z.object({
+  levels: z
+    .array(z.object({ scope: z.string(), name: z.string().nullish(), text: z.string().nullish() }))
+    .nullish()
+    .catch(undefined),
+  text: z.string().nullish(),
+  size_bytes: z.number().nullish().catch(undefined),
+});
+
+/** One connection's AI context as the broker composed it, top level first. */
+export interface BrokeredContext {
+  levels: Array<{ scope: string; name: string }>;
+  /** The composed markdown; empty when no level has a note. */
+  text: string;
+}
 
 const introspectionSchema = z.object({
   active: z.boolean(),
@@ -110,10 +136,34 @@ export class BrokerClient {
   }
 
   /** The servers the caller may reach. */
-  async listConnections(subjectToken: string): Promise<{ connections: unknown[]; message?: string }> {
+  async listConnections(subjectToken: string): Promise<{ connections: unknown[]; message?: string; instructions?: string }> {
     const body = listSchema.safeParse(await this.post("/connections", subjectToken));
     if (!body.success) throw new BrokerError("The connection broker answered the connection list with an unexpected body.");
-    return { connections: body.data.connections, message: body.data.message ?? undefined };
+    return {
+      connections: body.data.connections,
+      message: body.data.message ?? undefined,
+      instructions: body.data.instructions ?? undefined,
+    };
+  }
+
+  /**
+   * The AI context of one server for the caller, or `null` when this broker doesn't offer AI
+   * context (it answers 404 or 405 on the endpoint): the feature is optional for a broker.
+   */
+  async context(subjectToken: string, connectionId: string): Promise<BrokeredContext | null> {
+    let raw: unknown;
+    try {
+      raw = await this.post(`/connections/${encodeURIComponent(connectionId)}/context`, subjectToken);
+    } catch (err) {
+      if (err instanceof BrokerError && (err.status === 404 || err.status === 405)) return null;
+      throw err;
+    }
+    const body = contextSchema.safeParse(raw);
+    if (!body.success) throw new BrokerError("The connection broker answered the context request with an unexpected body.");
+    return {
+      levels: (body.data.levels ?? []).map((l) => ({ scope: l.scope, name: l.name ?? "" })),
+      text: body.data.text ?? "",
+    };
   }
 
   /**
@@ -224,6 +274,8 @@ export class BrokeredRegistry extends ConnectionRegistry {
   private refreshing: Promise<void> | undefined;
   private lastProblem: string | undefined;
   private emptyMessage: string | undefined;
+  /** The broker's AI context for the session's instructions, from the list in use. */
+  private brokerInstructions: string | undefined;
   private readonly clock: () => number;
 
   constructor(
@@ -265,7 +317,7 @@ export class BrokeredRegistry extends ConnectionRegistry {
   }
 
   private async load(): Promise<void> {
-    let listed: { connections: unknown[]; message?: string };
+    let listed: { connections: unknown[]; message?: string; instructions?: string };
     try {
       listed = await this.broker.listConnections(this.callerToken);
     } catch (err) {
@@ -278,12 +330,14 @@ export class BrokeredRegistry extends ConnectionRegistry {
         // The broker said no (a revoked sign-in, a suspended account): the caller reaches nothing now.
         this.listedAt = this.now();
         this.emptyMessage = undefined;
+        this.brokerInstructions = undefined;
         await this.replaceConnections([]);
       } else if (this.listedAt === undefined || this.now() - this.listedAt >= ttl) {
         // It could not say (unreachable, 5xx, a body that isn't a list): the last list stands only
         // while it is fresh, so no setting it carried (read_only, allow_writes) outlives the cache
         // period. The broker's problem is the answer until it lists again.
         if (this.names().length > 0) this.log("[hardcharger-mcp] connection broker: the last list is out of date; closing its connections");
+        this.brokerInstructions = undefined;
         await this.replaceConnections([]);
       }
       return;
@@ -322,13 +376,31 @@ export class BrokeredRegistry extends ConnectionRegistry {
         allowWrites: c.allow_writes,
         // HARDCHARGER_READ_ONLY is a floor: the broker can require read-only, never lift it.
         readOnly: this.config.readOnly || c.read_only === true,
+        hasContext: c.has_context ?? undefined,
         tokenSource: new BrokeredTokenSource(this, c.id),
       });
     }
     this.lastProblem = undefined;
     this.emptyMessage = listed.message;
+    this.brokerInstructions = listed.instructions?.trim() ? listed.instructions : undefined;
     this.listedAt = this.now();
     await this.replaceConnections(configs);
+  }
+
+  /** The AI context the broker sent with the list in use, for the session's instructions. */
+  instructions(): string | undefined {
+    return this.brokerInstructions;
+  }
+
+  /**
+   * The AI context of a listed connection (by name; default: the current one), asked of the broker
+   * now. `null`: this broker doesn't offer AI context. Never connects to the server itself, so it
+   * never wakes a stopped one.
+   */
+  async context(name?: string): Promise<{ connection: string; context: BrokeredContext | null }> {
+    const c = this.get(name).config;
+    if (c.id === undefined) throw new Error(`Connection "${c.name}" has no broker id.`);
+    return { connection: c.name, context: await this.broker.context(this.callerToken, c.id) };
   }
 
   /** The broker's own words when it listed nothing, or why it could not be asked. */
