@@ -48,7 +48,8 @@ runs on. It is the Hardcharger port of
 | Tool | What it does |
 | --- | --- |
 | `list_connections()` | Configured Hardcharger connections and which one is current (never credentials) |
-| `use_connection(name)` | Makes a connection the default for subsequent calls |
+| `use_connection(name)` | Makes a connection the default for subsequent calls (with a connection broker, also returns that connection's business context, if any) |
+| `get_context(connection?)` | Connection-broker mode only: the business context the broker's administrators wrote for a connection (notes for its organization, project, environment and server). Never connects |
 | `list_catalogs` | Catalogs (attached databases) visible to the user |
 | `list_schemas(catalog?, include_system?)` | Schemas, optionally in one catalog; system schemas (`information_schema`, `pg_catalog`, `pg_toast`, `pg_temp_*`) are hidden unless `include_system` is true |
 | `list_tables(catalog?, schema?, like?)` | Tables and views with their type; `like` is a SQL LIKE pattern |
@@ -60,7 +61,7 @@ runs on. It is the Hardcharger port of
 | `server_info()` | Hardcharger/DuckDB versions, signed-in user and role, connection URI, limits, extension version (for a connection not used yet, only what needs no connection: it never signs in) |
 | `login_sso(wait_seconds?)` | Browser sign-in through the server's identity provider. Only registered when SSO is enabled |
 
-Every tool except `list_connections` and `use_connection` also accepts an optional `connection`
+Every tool except `list_connections`, `use_connection` and `get_context` also accepts an optional `connection`
 argument naming one of the configured servers (see [Multiple connections](#-multiple-connections)).
 A resource template, `hardcharger://{connection}/schema/{catalog}/{schema}/{table}`, returns the
 DDL of a table or view. Table resources are listed only for connections already in use.
@@ -292,6 +293,11 @@ that server); `HARDCHARGER_READ_ONLY=true` still applies to every brokered conne
 broker can't lift it. Table resources are listed, and `server_info` asks a
 server, only for servers the person has already used, so listing never signs in to every server
 they can reach.
+A broker can also give the model *business context*, notes its administrators wrote about their
+data, shown as guidance that grants nothing, each part in its own marked block: the
+organization-level notes join the session's instructions at sign-in, `get_context` returns a
+connection's full notes, and the first tool call on a connection (or `use_connection`) brings its
+notes once per conversation.
 The protocol, for anyone writing a broker, is in
 [docs/connection-broker.md](docs/connection-broker.md).
 

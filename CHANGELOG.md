@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- AI context from a connection broker (both parts optional for a broker; docs/connection-broker.md,
+  "AI context"). Notes are shown as guidance from the administrators of each named level, each part
+  in its own block with a header this server writes, between `<<<BEGIN BUSINESS CONTEXT <code>>>>`
+  and `<<<END BUSINESS CONTEXT <code>>>>` lines carrying a random code new for every response.
+  Control, format and invisible characters are removed first (zero width joiner and non-joiner and
+  the direction marks are kept), and lines that look like the server's own lines are replaced.
+  - The connection list's `instructions` join the session instructions (at most 4,096 bytes), one
+    block per organization when the broker sends `instruction_levels`. They
+    come with the list the server already asks for before answering a request (`initialize`
+    included), reused for `HARDCHARGER_MCP_BROKER_CACHE_SECONDS`, so sign-in makes no extra broker
+    request. When any connection has `has_context: true`, the instructions point the model at
+    `get_context`.
+  - New `get_context(connection?)` tool (broker mode only): a connection's notes, one block per
+    level, from `POST /connections/<id>/context`, without connecting to the server. A broker that
+    answers 404 or 405 there has no AI context: no error.
+  - The first successful tool call on a connection with notes brings them, ahead of its output, once
+    per conversation (a client that initializes starts one; again only when they change);
+    `use_connection` brings them too, and says they are unchanged instead of repeating them.
+- `list_connections` shows the broker's `has_context` per connection (table and structured result)
+  when the broker sends it.
+
+### Changed
+
+- Broker text shown outside the notes' blocks (a connection's description, the empty-list message,
+  error text) has control, format and invisible characters removed, is put on one line and is cut
+  at 300 characters. The description column of `list_connections` is now headed "description (set
+  by administrators)".
+
+Configured-connection (non-broker) mode is unchanged: its instructions and tools are byte for byte
+those of 2.7.0, which a test now checks against a recording (`test/unit/fixtures/surface-2.7.0.json`).
+
 ### Security
 
 - Dependencies refreshed within their ranges (`npm update` / `npm audit fix`, lockfile only):

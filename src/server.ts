@@ -7,6 +7,18 @@ import { z } from "zod";
 import type { Connection } from "@gizmodata/hardcharger";
 import type { Table } from "apache-arrow";
 
+import {
+  INSTRUCTIONS_TRUNCATED,
+  MAX_CONTEXT_BYTES,
+  MAX_INSTRUCTIONS_BYTES,
+  RESULT_TRUNCATED,
+  contextFingerprint,
+  contextParts,
+  frameParts,
+  instructionParts,
+  newMarkerCode,
+  type ContextPart,
+} from "./ai-context.js";
 import { BrokeredRegistry } from "./broker.js";
 import { HardchargerConnection, QueryTimeoutError, errorCode, type McpConfig } from "./connection.js";
 import type { AuthenticatedUser } from "./oauth.js";
@@ -48,6 +60,15 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
   const multi = registry.names().length > 1;
   const scope = transport === "http" && !perUser ? " Session state (USE, use_connection) is shared by every client of this server." : "";
   if (registry instanceof BrokeredRegistry) {
+    // The broker's AI context comes with the person's connection list, which the HTTP transport
+    // loads (or reuses, within HARDCHARGER_MCP_BROKER_CACHE_SECONDS) before building this server
+    // for each request, initialize included: no extra broker request.
+    const parts = instructionParts(registry.instructionLevels(), registry.instructions());
+    const pointer = registry.anyHasContext()
+      ? " Administrators wrote notes about the data of the connections list_connections marks with business " +
+        "context: call get_context for such a connection before answering questions about its data (the first " +
+        "tool call on it in a conversation also brings them)."
+      : "";
     return (
       "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. " +
       "The connections are the Hardcharger servers the signed-in user can reach, and every statement runs as that user: " +
@@ -59,7 +80,9 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
       "results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating " +
       "them into SQL. list_connections shows read_only_required for connections that require server enforcement. " +
       "A connection accepts writes only where list_connections shows allow_writes; before running a " +
-      "write, say what it will change and get the user's confirmation."
+      "write, say what it will change and get the user's confirmation." +
+      pointer +
+      (parts.length > 0 ? `\n\n${frameParts(parts, newMarkerCode(), MAX_INSTRUCTIONS_BYTES, INSTRUCTIONS_TRUNCATED)}` : "")
     );
   }
   return (
@@ -79,6 +102,11 @@ function instructions(registry: ConnectionRegistry, transport: "stdio" | "http",
         "list_connections shows them."
       : "")
   );
+}
+
+/** A connection's notes as tool-result text, framed with a fresh marker code. */
+function notesBlock(name: string, parts: ContextPart[]): string {
+  return `Business context for "${name}":\n${frameParts(parts, newMarkerCode(), MAX_CONTEXT_BYTES, RESULT_TRUNCATED)}`;
 }
 
 /** Result envelope metadata so a client can tell which build answered without calling server_info. */
@@ -280,13 +308,75 @@ export function createServer(ctx: ServerContext): McpServer {
    * and tells the caller once when their previous session expired (their
    * use_schema / use_connection choices no longer apply).
    */
-  const tool = <T>(fn: (args: T) => Promise<CallToolResult>) => {
+  const brokered = registry instanceof BrokeredRegistry ? registry : undefined;
+  // A client that initializes starts a new conversation: notes given to earlier ones are given again.
+  if (brokered) server.server.oninitialized = () => brokered.forgetDeliveredContext();
+
+  /** A connection's notes from the broker, in parts, with their fingerprint (none when empty). */
+  const loadNotes = async (b: BrokeredRegistry, name?: string) => {
+    const { connection, context } = await b.context(name);
+    const parts = context ? contextParts(context) : [];
+    return {
+      connection,
+      id: b.configFor(connection).id ?? connection,
+      parts,
+      fingerprint: parts.length > 0 ? contextFingerprint(parts) : undefined,
+    };
+  };
+
+  /**
+   * Notes the model hasn't seen yet for the connection a tool just used: only where the list says
+   * it has some, asked of the broker at most once per HARDCHARGER_MCP_BROKER_CACHE_SECONDS, and
+   * given again only when they changed. Never fails the tool.
+   */
+  const pendingNotes = async (connectionName: string | undefined): Promise<string | null> => {
+    if (!brokered) return null;
+    let cfg;
+    try {
+      cfg = brokered.get(connectionName).config;
+    } catch {
+      return null;
+    }
+    if (cfg.hasContext !== true || cfg.id === undefined) return null;
+    const seen = brokered.contextState(cfg.id);
+    const ttl = (config.broker?.cacheSeconds ?? 0) * 1000;
+    if (seen && brokered.now() - seen.checkedAt < ttl) return null;
+    let loaded;
+    try {
+      loaded = await loadNotes(brokered, cfg.name);
+    } catch {
+      brokered.recordContext(cfg.id, seen?.fingerprint);
+      return null;
+    }
+    brokered.recordContext(cfg.id, loaded.fingerprint);
+    if (loaded.fingerprint === undefined || loaded.fingerprint === seen?.fingerprint) return null;
+    return notesBlock(loaded.connection, loaded.parts);
+  };
+
+  /**
+   * `deliversContext`: the tool works on a connection (its `connection` argument, or the current
+   * one), so in broker mode its result also brings that connection's notes the first time
+   * ("text": in the text only, for tools whose output schema allows no other field).
+   */
+  const tool = <T>(fn: (args: T) => Promise<CallToolResult>, deliversContext?: "text" | "both") => {
     return async (args: T): Promise<CallToolResult> => {
       let result: CallToolResult;
       try {
         result = await fn(args);
       } catch (err) {
         return errorResult(describeError(err, redact));
+      }
+      if (deliversContext && brokered && !result.isError) {
+        const notes = await pendingNotes((args as { connection?: string } | undefined)?.connection);
+        if (notes) {
+          // Before the tool's own output, so nothing the output holds comes ahead of the notes.
+          const first = result.content.find((c): c is { type: "text"; text: string } => c.type === "text");
+          if (first) first.text = `${notes}\n\n${first.text}`;
+          else result.content.unshift({ type: "text", text: notes });
+          if (deliversContext === "both" && result.structuredContent) {
+            result.structuredContent = { ...result.structuredContent, business_context: notes };
+          }
+        }
       }
       const resetAt = ctx.session?.resetAt;
       if (resetAt && !result.isError) {
@@ -304,6 +394,11 @@ export function createServer(ctx: ServerContext): McpServer {
       return result;
     };
   };
+
+  /** A tool that works on a connection: it also brings that connection's notes (broker mode). */
+  const dataTool = <T>(fn: (args: T) => Promise<CallToolResult>) => tool(fn, "both");
+  /** The same for run_query, whose output schema allows no extra structured field. */
+  const queryTool = <T>(fn: (args: T) => Promise<CallToolResult>) => tool(fn, "text");
 
   /** Resolves the connection for a tool call (throws UnknownConnectionError). */
   const conn = (name?: string) => registry.get(name);
@@ -325,7 +420,7 @@ export function createServer(ctx: ServerContext): McpServer {
       const md = toMarkdownTable(
         [
           "name",
-          ...(brokered ? ["description"] : []),
+          ...(brokered ? ["description (set by administrators)"] : []),
           "host",
           "port",
           "tls",
@@ -334,6 +429,7 @@ export function createServer(ctx: ServerContext): McpServer {
           "default schema",
           "writes",
           "read-only required",
+          ...(brokered ? ["business context"] : []),
           "current",
         ],
         rows.map((r) => [
@@ -347,6 +443,7 @@ export function createServer(ctx: ServerContext): McpServer {
           escapeMarkdownCell(r.default_schema ?? ""),
           r.allow_writes ? "yes" : "no",
           r.read_only_required ? "yes" : "no",
+          ...(brokered ? [r.has_context === true ? "yes (get_context)" : r.has_context === false ? "no" : ""] : []),
           r.current ? "✓" : "",
         ]),
       );
@@ -369,13 +466,64 @@ export function createServer(ctx: ServerContext): McpServer {
     tool(async ({ name }) => {
       const canonical = registry.use(name);
       const c = registry.configFor(canonical);
-      return text(`Current connection is now "${canonical}" (${c.host}:${c.port}).`, {
-        current: canonical,
-        host: c.host,
-        port: c.port,
-      });
+      const switched = `Current connection is now "${canonical}" (${c.host}:${c.port}).`;
+      const structured = { current: canonical, host: c.host, port: c.port };
+      // Brokered: the chosen server's AI context comes along, unless the list said it has none.
+      if (!brokered || c.hasContext === false) return text(switched, structured);
+      let loaded;
+      try {
+        loaded = await loadNotes(brokered, canonical);
+      } catch (err) {
+        return text(
+          `${switched}\n\n(Its business context couldn't be loaded: ${describeError(err, redact)} Call get_context to try again.)`,
+          structured,
+        );
+      }
+      // Given once per conversation: again only when the notes changed.
+      const before = brokered.contextState(loaded.id)?.fingerprint;
+      brokered.recordContext(loaded.id, loaded.fingerprint);
+      if (loaded.fingerprint === undefined) return text(switched, structured);
+      if (loaded.fingerprint === before) {
+        return text(`${switched}\n\n(business context unchanged; call get_context to see it again)`, structured);
+      }
+      const block = notesBlock(canonical, loaded.parts);
+      return text(`${switched}\n\n${block}`, { ...structured, context: block });
     }),
   );
+
+  if (registry instanceof BrokeredRegistry) {
+    server.registerTool(
+      "get_context",
+      {
+        title: "Get business context",
+        description:
+          "Returns the business context administrators wrote for a connection (notes from the administrators of " +
+          "its organization, project, environment and server, top level first), to use as context for working " +
+          "with their data. It never grants access. Does not connect to the server.",
+        inputSchema: jsonSchema2020({ connection: connectionArg }),
+        annotations: { readOnlyHint: true, idempotentHint: true },
+      },
+      tool(async ({ connection }) => {
+        const name = registry.get(connection).config.name;
+        let loaded;
+        try {
+          loaded = await loadNotes(registry, name);
+        } catch (err) {
+          throw new Error(`The business context for "${name}" couldn't be loaded: ${describeError(err, redact)}`, { cause: err });
+        }
+        registry.recordContext(loaded.id, loaded.fingerprint);
+        if (loaded.fingerprint === undefined) {
+          return text(`No business context is set for ${name}.`, { connection: name, levels: [], context: null });
+        }
+        const block = notesBlock(name, loaded.parts);
+        return text(block, {
+          connection: name,
+          levels: loaded.parts.map((p) => p.header),
+          context: block,
+        });
+      }),
+    );
+  }
 
   server.registerTool(
     "list_catalogs",
@@ -385,7 +533,7 @@ export function createServer(ctx: ServerContext): McpServer {
       inputSchema: jsonSchema2020({ connection: connectionArg }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ connection }) => {
+    dataTool(async ({ connection }) => {
       const catalogs = await conn(connection).run((c) => listCatalogs(c));
       const body = catalogs.length
         ? catalogs.map((c) => `- ${c}`).join("\n")
@@ -414,7 +562,7 @@ export function createServer(ctx: ServerContext): McpServer {
       }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ catalog, include_system, connection }) => {
+    dataTool(async ({ catalog, include_system, connection }) => {
       const found = await conn(connection).run((c) => listSchemas(c, catalog));
       const all = found.filter((s) => !isTransientSchema(s.schema));
       const hiddenTemp = found.length - all.length;
@@ -442,7 +590,7 @@ export function createServer(ctx: ServerContext): McpServer {
       }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ catalog, schema, like, connection }) => {
+    dataTool(async ({ catalog, schema, like, connection }) => {
       const tables = await conn(connection).run((c) => listTables(c, catalog, schema, like));
       const rows = tables.map((t) => [
         escapeMarkdownCell(t.catalog),
@@ -473,7 +621,7 @@ export function createServer(ctx: ServerContext): McpServer {
       }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ table, schema, catalog, connection: connectionName }) => {
+    dataTool(async ({ table, schema, catalog, connection: connectionName }) => {
       const connection = conn(connectionName);
       const filters: string[] = ["table_name = ?"];
       const params: Array<string> = [table];
@@ -608,7 +756,7 @@ export function createServer(ctx: ServerContext): McpServer {
       }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ catalog, schema, connection: connectionName }) => {
+    dataTool(async ({ catalog, schema, connection: connectionName }) => {
       if (!catalog && !schema) return errorResult("Provide a catalog and/or a schema.");
       const connection = conn(connectionName);
       await connection.useSchema({ catalog, schema });
@@ -652,7 +800,7 @@ export function createServer(ctx: ServerContext): McpServer {
       }),
       annotations: { readOnlyHint: !registry.anyAllowsWrites(), idempotentHint: !registry.anyAllowsWrites() },
     },
-    tool(async ({ sql, params, max_rows, connection: connectionName }) => {
+    queryTool(async ({ sql, params, max_rows, connection: connectionName }) => {
       const connection = conn(connectionName);
       const guarded = guardStatement(sql, registry.allowsWrites(connection));
       const maxRows = Math.min(max_rows ?? config.maxRows, config.maxRows);
@@ -712,7 +860,7 @@ export function createServer(ctx: ServerContext): McpServer {
       inputSchema: jsonSchema2020({ sql: sqlArg, connection: connectionArg }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ sql, connection: connectionName }) => {
+    dataTool(async ({ sql, connection: connectionName }) => {
       const connection = conn(connectionName);
       const guarded = guardStatement(sql, registry.allowsWrites(connection));
       const normalized = normalizeStatement(guarded.sql);
@@ -754,7 +902,7 @@ export function createServer(ctx: ServerContext): McpServer {
         }),
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       },
-      tool(async ({ sql, params, connection: connectionName }) => {
+      dataTool(async ({ sql, params, connection: connectionName }) => {
         const connection = conn(connectionName);
         if (!registry.allowsWrites(connection)) {
           throw new Error(`Connection "${connection.config.name}" does not accept writes (see list_connections).`);
@@ -786,7 +934,7 @@ export function createServer(ctx: ServerContext): McpServer {
       inputSchema: jsonSchema2020({ connection: connectionArg }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ connection: connectionName }) => {
+    dataTool(async ({ connection: connectionName }) => {
       const connection = conn(connectionName);
       const cfg = connection.config;
       let hardchargerVersion = "unknown";

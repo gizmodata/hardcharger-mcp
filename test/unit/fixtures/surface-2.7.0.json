@@ -1,0 +1,2972 @@
+{
+  "stdio single": {
+    "instructions": "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. Start with list_catalogs / list_schemas / list_tables / describe_table to discover the schema, then use run_query for SELECT queries. Results are capped at a configurable number of rows; use LIMIT, aggregation, or WHERE filters to keep results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating them into SQL. list_connections shows read_only_required for connections that require server enforcement, and allow_writes for connections where MCP accepts writes. Writes require HARDCHARGER_ALLOW_WRITES and a connection without the read-only requirement; database permissions still apply. Unqualified table names resolve against the session's current catalog and schema (see server_info); use use_schema or fully qualified names to work elsewhere.",
+    "tools": [
+      {
+        "name": "list_connections",
+        "title": "List connections",
+        "description": "Lists the configured Hardcharger connections (name, host, auth method, default catalog/schema, whether server-enforced read-only sessions are required, whether writes are accepted) and which one is current. Credentials are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_connection",
+        "title": "Switch connection",
+        "description": "Makes the named connection the default for subsequent tool calls (see list_connections). Tools also accept a per-call connection argument.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Connection name."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_catalogs",
+        "title": "List catalogs",
+        "description": "Lists the catalogs (attached databases) visible to the connected Hardcharger user.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_schemas",
+        "title": "List schemas",
+        "description": "Lists schemas, optionally filtered to one catalog. System schemas (information_schema, pg_catalog, pg_toast) are hidden unless include_system is true; the per-backend temp schemas of attached Postgres databases (pg_temp_N, pg_toast_temp_N) are never listed. DuckDB keeps information_schema and pg_catalog in the `system` catalog only, so a user catalog normally lists just its own schemas even with include_system.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name to filter by (exact match).",
+              "type": "string"
+            },
+            "include_system": {
+              "description": "Also list system schemas (information_schema, pg_catalog, pg_toast). Default false.",
+              "type": "boolean"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_tables",
+        "title": "List tables",
+        "description": "Lists tables and views with their type. Filters are optional; `like` is a SQL LIKE pattern on the table name (e.g. 'orders%').",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name (SQL LIKE pattern, e.g. 'main').",
+              "type": "string"
+            },
+            "like": {
+              "description": "Table-name LIKE pattern, e.g. 'cust%'.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "describe_table",
+        "title": "Describe table",
+        "description": "Describes a table or view: columns with types and nullability, constraints, and an estimated row count when it is cheap to obtain. Provide schema/catalog when the table name is ambiguous.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Table or view name (exact match)."
+            },
+            "schema": {
+              "description": "Schema name (exact match).",
+              "type": "string"
+            },
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_schema",
+        "title": "Set default catalog/schema",
+        "description": "Sets the session's default catalog and/or schema (Chargewire session options, like DuckDB USE) so unqualified table names resolve there for the rest of the session, including on a replacement session if the server drops this one. Does not read or modify data.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog (database) name.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name within the catalog.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "run_query",
+        "title": "Run query",
+        "description": "Runs a SQL query against Hardcharger (DuckDB dialect) and returns the rows as a Markdown table plus structured JSON. Results are capped at max_rows (default 500, hard maximum 500); long cells are truncated to 200 characters with …. This server is read-only: only SELECT/WITH/SHOW/DESCRIBE/SUMMARIZE/EXPLAIN/PRAGMA(read)/USE statements are accepted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "max_rows": {
+              "description": "Row cap for this call (1..500; default 500).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "row_count": {
+              "type": "number"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "mcp_server_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "columns",
+            "rows",
+            "row_count",
+            "truncated",
+            "elapsed_ms",
+            "connection",
+            "mcp_server_version"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "explain_query",
+        "title": "Explain query",
+        "description": "Returns DuckDB's EXPLAIN output for a SQL statement without executing it: the physical plan as Markdown plus structured JSON (physical_plan, sections).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "server_info",
+        "title": "Server info",
+        "description": "Reports the Hardcharger and DuckDB versions of a connection, its connection URI (credentials redacted), the effective limits, every configured connection, and this MCP server's version. It never connects: for a connection not used yet, the versions and user wait for the first run_query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  },
+  "stdio single, writes and SSO": {
+    "instructions": "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. Start with list_catalogs / list_schemas / list_tables / describe_table to discover the schema, then use run_query for SELECT queries. Results are capped at a configurable number of rows; use LIMIT, aggregation, or WHERE filters to keep results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating them into SQL. list_connections shows read_only_required for connections that require server enforcement, and allow_writes for connections where MCP accepts writes. Writes require HARDCHARGER_ALLOW_WRITES and a connection without the read-only requirement; database permissions still apply. Unqualified table names resolve against the session's current catalog and schema (see server_info); use use_schema or fully qualified names to work elsewhere.",
+    "tools": [
+      {
+        "name": "list_connections",
+        "title": "List connections",
+        "description": "Lists the configured Hardcharger connections (name, host, auth method, default catalog/schema, whether server-enforced read-only sessions are required, whether writes are accepted) and which one is current. Credentials are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_connection",
+        "title": "Switch connection",
+        "description": "Makes the named connection the default for subsequent tool calls (see list_connections). Tools also accept a per-call connection argument.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Connection name."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_catalogs",
+        "title": "List catalogs",
+        "description": "Lists the catalogs (attached databases) visible to the connected Hardcharger user.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_schemas",
+        "title": "List schemas",
+        "description": "Lists schemas, optionally filtered to one catalog. System schemas (information_schema, pg_catalog, pg_toast) are hidden unless include_system is true; the per-backend temp schemas of attached Postgres databases (pg_temp_N, pg_toast_temp_N) are never listed. DuckDB keeps information_schema and pg_catalog in the `system` catalog only, so a user catalog normally lists just its own schemas even with include_system.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name to filter by (exact match).",
+              "type": "string"
+            },
+            "include_system": {
+              "description": "Also list system schemas (information_schema, pg_catalog, pg_toast). Default false.",
+              "type": "boolean"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_tables",
+        "title": "List tables",
+        "description": "Lists tables and views with their type. Filters are optional; `like` is a SQL LIKE pattern on the table name (e.g. 'orders%').",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name (SQL LIKE pattern, e.g. 'main').",
+              "type": "string"
+            },
+            "like": {
+              "description": "Table-name LIKE pattern, e.g. 'cust%'.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "describe_table",
+        "title": "Describe table",
+        "description": "Describes a table or view: columns with types and nullability, constraints, and an estimated row count when it is cheap to obtain. Provide schema/catalog when the table name is ambiguous.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Table or view name (exact match)."
+            },
+            "schema": {
+              "description": "Schema name (exact match).",
+              "type": "string"
+            },
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_schema",
+        "title": "Set default catalog/schema",
+        "description": "Sets the session's default catalog and/or schema (Chargewire session options, like DuckDB USE) so unqualified table names resolve there for the rest of the session, including on a replacement session if the server drops this one. Does not read or modify data.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog (database) name.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name within the catalog.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "run_query",
+        "title": "Run query",
+        "description": "Runs a SQL query against Hardcharger (DuckDB dialect) and returns the rows as a Markdown table plus structured JSON. Results are capped at max_rows (default 500, hard maximum 500); long cells are truncated to 200 characters with …. Writes are enabled on connections whose allow_writes is true (see list_connections); prefer execute_statement for DML/DDL.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "max_rows": {
+              "description": "Row cap for this call (1..500; default 500).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "row_count": {
+              "type": "number"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "mcp_server_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "columns",
+            "rows",
+            "row_count",
+            "truncated",
+            "elapsed_ms",
+            "connection",
+            "mcp_server_version"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "explain_query",
+        "title": "Explain query",
+        "description": "Returns DuckDB's EXPLAIN output for a SQL statement without executing it: the physical plan as Markdown plus structured JSON (physical_plan, sections).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "execute_statement",
+        "title": "Execute statement",
+        "description": "Executes a DML/DDL statement (INSERT/UPDATE/DELETE/CREATE/...) with optional bound parameters and returns the affected-row count (-1 when the server does not report one).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "server_info",
+        "title": "Server info",
+        "description": "Reports the Hardcharger and DuckDB versions of a connection, its connection URI (credentials redacted), the effective limits, every configured connection, and this MCP server's version. It never connects: for a connection not used yet, the versions and user wait for the first run_query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "login_sso",
+        "title": "Sign in with SSO",
+        "description": "Signs in to Hardcharger with the server's OAuth/SSO identity provider: opens the provider's login page in your browser, waits for you to finish, then reconnects with the server's access token (kept in memory only). If the wait times out, call login_sso again to keep waiting.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "wait_seconds": {
+              "description": "How long to wait for the browser login before returning (default 90).",
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 600
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  },
+  "stdio read-only": {
+    "instructions": "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. Start with list_catalogs / list_schemas / list_tables / describe_table to discover the schema, then use run_query for SELECT queries. Results are capped at a configurable number of rows; use LIMIT, aggregation, or WHERE filters to keep results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating them into SQL. list_connections shows read_only_required for connections that require server enforcement, and allow_writes for connections where MCP accepts writes. Writes require HARDCHARGER_ALLOW_WRITES and a connection without the read-only requirement; database permissions still apply. Unqualified table names resolve against the session's current catalog and schema (see server_info); use use_schema or fully qualified names to work elsewhere.",
+    "tools": [
+      {
+        "name": "list_connections",
+        "title": "List connections",
+        "description": "Lists the configured Hardcharger connections (name, host, auth method, default catalog/schema, whether server-enforced read-only sessions are required, whether writes are accepted) and which one is current. Credentials are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_connection",
+        "title": "Switch connection",
+        "description": "Makes the named connection the default for subsequent tool calls (see list_connections). Tools also accept a per-call connection argument.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Connection name."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_catalogs",
+        "title": "List catalogs",
+        "description": "Lists the catalogs (attached databases) visible to the connected Hardcharger user.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_schemas",
+        "title": "List schemas",
+        "description": "Lists schemas, optionally filtered to one catalog. System schemas (information_schema, pg_catalog, pg_toast) are hidden unless include_system is true; the per-backend temp schemas of attached Postgres databases (pg_temp_N, pg_toast_temp_N) are never listed. DuckDB keeps information_schema and pg_catalog in the `system` catalog only, so a user catalog normally lists just its own schemas even with include_system.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name to filter by (exact match).",
+              "type": "string"
+            },
+            "include_system": {
+              "description": "Also list system schemas (information_schema, pg_catalog, pg_toast). Default false.",
+              "type": "boolean"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_tables",
+        "title": "List tables",
+        "description": "Lists tables and views with their type. Filters are optional; `like` is a SQL LIKE pattern on the table name (e.g. 'orders%').",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name (SQL LIKE pattern, e.g. 'main').",
+              "type": "string"
+            },
+            "like": {
+              "description": "Table-name LIKE pattern, e.g. 'cust%'.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "describe_table",
+        "title": "Describe table",
+        "description": "Describes a table or view: columns with types and nullability, constraints, and an estimated row count when it is cheap to obtain. Provide schema/catalog when the table name is ambiguous.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Table or view name (exact match)."
+            },
+            "schema": {
+              "description": "Schema name (exact match).",
+              "type": "string"
+            },
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_schema",
+        "title": "Set default catalog/schema",
+        "description": "Sets the session's default catalog and/or schema (Chargewire session options, like DuckDB USE) so unqualified table names resolve there for the rest of the session, including on a replacement session if the server drops this one. Does not read or modify data.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog (database) name.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name within the catalog.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "run_query",
+        "title": "Run query",
+        "description": "Runs a SQL query against Hardcharger (DuckDB dialect) and returns the rows as a Markdown table plus structured JSON. Results are capped at max_rows (default 500, hard maximum 500); long cells are truncated to 200 characters with …. This server is read-only: only SELECT/WITH/SHOW/DESCRIBE/SUMMARIZE/EXPLAIN/PRAGMA(read)/USE statements are accepted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "max_rows": {
+              "description": "Row cap for this call (1..500; default 500).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "row_count": {
+              "type": "number"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "mcp_server_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "columns",
+            "rows",
+            "row_count",
+            "truncated",
+            "elapsed_ms",
+            "connection",
+            "mcp_server_version"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "explain_query",
+        "title": "Explain query",
+        "description": "Returns DuckDB's EXPLAIN output for a SQL statement without executing it: the physical plan as Markdown plus structured JSON (physical_plan, sections).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "server_info",
+        "title": "Server info",
+        "description": "Reports the Hardcharger and DuckDB versions of a connection, its connection URI (credentials redacted), the effective limits, every configured connection, and this MCP server's version. It never connects: for a connection not used yet, the versions and user wait for the first run_query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  },
+  "stdio multi": {
+    "instructions": "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. Start with list_catalogs / list_schemas / list_tables / describe_table to discover the schema, then use run_query for SELECT queries. Results are capped at a configurable number of rows; use LIMIT, aggregation, or WHERE filters to keep results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating them into SQL. list_connections shows read_only_required for connections that require server enforcement, and allow_writes for connections where MCP accepts writes. Writes require HARDCHARGER_ALLOW_WRITES and a connection without the read-only requirement; database permissions still apply. Unqualified table names resolve against the session's current catalog and schema (see server_info); use use_schema or fully qualified names to work elsewhere. Several Hardcharger servers are configured (default, staging; current: default). Every tool accepts an optional connection argument, or call use_connection to switch the default; list_connections shows them.",
+    "tools": [
+      {
+        "name": "list_connections",
+        "title": "List connections",
+        "description": "Lists the configured Hardcharger connections (name, host, auth method, default catalog/schema, whether server-enforced read-only sessions are required, whether writes are accepted) and which one is current. Credentials are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_connection",
+        "title": "Switch connection",
+        "description": "Makes the named connection the default for subsequent tool calls (see list_connections). Tools also accept a per-call connection argument.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Connection name."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_catalogs",
+        "title": "List catalogs",
+        "description": "Lists the catalogs (attached databases) visible to the connected Hardcharger user.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_schemas",
+        "title": "List schemas",
+        "description": "Lists schemas, optionally filtered to one catalog. System schemas (information_schema, pg_catalog, pg_toast) are hidden unless include_system is true; the per-backend temp schemas of attached Postgres databases (pg_temp_N, pg_toast_temp_N) are never listed. DuckDB keeps information_schema and pg_catalog in the `system` catalog only, so a user catalog normally lists just its own schemas even with include_system.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name to filter by (exact match).",
+              "type": "string"
+            },
+            "include_system": {
+              "description": "Also list system schemas (information_schema, pg_catalog, pg_toast). Default false.",
+              "type": "boolean"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_tables",
+        "title": "List tables",
+        "description": "Lists tables and views with their type. Filters are optional; `like` is a SQL LIKE pattern on the table name (e.g. 'orders%').",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name (SQL LIKE pattern, e.g. 'main').",
+              "type": "string"
+            },
+            "like": {
+              "description": "Table-name LIKE pattern, e.g. 'cust%'.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "describe_table",
+        "title": "Describe table",
+        "description": "Describes a table or view: columns with types and nullability, constraints, and an estimated row count when it is cheap to obtain. Provide schema/catalog when the table name is ambiguous.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Table or view name (exact match)."
+            },
+            "schema": {
+              "description": "Schema name (exact match).",
+              "type": "string"
+            },
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_schema",
+        "title": "Set default catalog/schema",
+        "description": "Sets the session's default catalog and/or schema (Chargewire session options, like DuckDB USE) so unqualified table names resolve there for the rest of the session, including on a replacement session if the server drops this one. Does not read or modify data.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog (database) name.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name within the catalog.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "run_query",
+        "title": "Run query",
+        "description": "Runs a SQL query against Hardcharger (DuckDB dialect) and returns the rows as a Markdown table plus structured JSON. Results are capped at max_rows (default 500, hard maximum 500); long cells are truncated to 200 characters with …. This server is read-only: only SELECT/WITH/SHOW/DESCRIBE/SUMMARIZE/EXPLAIN/PRAGMA(read)/USE statements are accepted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "max_rows": {
+              "description": "Row cap for this call (1..500; default 500).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "row_count": {
+              "type": "number"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "mcp_server_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "columns",
+            "rows",
+            "row_count",
+            "truncated",
+            "elapsed_ms",
+            "connection",
+            "mcp_server_version"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "explain_query",
+        "title": "Explain query",
+        "description": "Returns DuckDB's EXPLAIN output for a SQL statement without executing it: the physical plan as Markdown plus structured JSON (physical_plan, sections).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "server_info",
+        "title": "Server info",
+        "description": "Reports the Hardcharger and DuckDB versions of a connection, its connection URI (credentials redacted), the effective limits, every configured connection, and this MCP server's version. It never connects: for a connection not used yet, the versions and user wait for the first run_query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  },
+  "http shared multi": {
+    "instructions": "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. Start with list_catalogs / list_schemas / list_tables / describe_table to discover the schema, then use run_query for SELECT queries. Results are capped at a configurable number of rows; use LIMIT, aggregation, or WHERE filters to keep results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating them into SQL. list_connections shows read_only_required for connections that require server enforcement, and allow_writes for connections where MCP accepts writes. Writes require HARDCHARGER_ALLOW_WRITES and a connection without the read-only requirement; database permissions still apply. Unqualified table names resolve against the session's current catalog and schema (see server_info); use use_schema or fully qualified names to work elsewhere. Session state (USE, use_connection) is shared by every client of this server. Several Hardcharger servers are configured (default, staging; current: default). Every tool accepts an optional connection argument, or call use_connection to switch the default; list_connections shows them.",
+    "tools": [
+      {
+        "name": "list_connections",
+        "title": "List connections",
+        "description": "Lists the configured Hardcharger connections (name, host, auth method, default catalog/schema, whether server-enforced read-only sessions are required, whether writes are accepted) and which one is current. Credentials are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_connection",
+        "title": "Switch connection",
+        "description": "Makes the named connection the default for subsequent tool calls (see list_connections). Tools also accept a per-call connection argument.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Connection name."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_catalogs",
+        "title": "List catalogs",
+        "description": "Lists the catalogs (attached databases) visible to the connected Hardcharger user.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_schemas",
+        "title": "List schemas",
+        "description": "Lists schemas, optionally filtered to one catalog. System schemas (information_schema, pg_catalog, pg_toast) are hidden unless include_system is true; the per-backend temp schemas of attached Postgres databases (pg_temp_N, pg_toast_temp_N) are never listed. DuckDB keeps information_schema and pg_catalog in the `system` catalog only, so a user catalog normally lists just its own schemas even with include_system.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name to filter by (exact match).",
+              "type": "string"
+            },
+            "include_system": {
+              "description": "Also list system schemas (information_schema, pg_catalog, pg_toast). Default false.",
+              "type": "boolean"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_tables",
+        "title": "List tables",
+        "description": "Lists tables and views with their type. Filters are optional; `like` is a SQL LIKE pattern on the table name (e.g. 'orders%').",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name (SQL LIKE pattern, e.g. 'main').",
+              "type": "string"
+            },
+            "like": {
+              "description": "Table-name LIKE pattern, e.g. 'cust%'.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "describe_table",
+        "title": "Describe table",
+        "description": "Describes a table or view: columns with types and nullability, constraints, and an estimated row count when it is cheap to obtain. Provide schema/catalog when the table name is ambiguous.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Table or view name (exact match)."
+            },
+            "schema": {
+              "description": "Schema name (exact match).",
+              "type": "string"
+            },
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_schema",
+        "title": "Set default catalog/schema",
+        "description": "Sets the session's default catalog and/or schema (Chargewire session options, like DuckDB USE) so unqualified table names resolve there for the rest of the session, including on a replacement session if the server drops this one. Does not read or modify data.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog (database) name.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name within the catalog.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "run_query",
+        "title": "Run query",
+        "description": "Runs a SQL query against Hardcharger (DuckDB dialect) and returns the rows as a Markdown table plus structured JSON. Results are capped at max_rows (default 500, hard maximum 500); long cells are truncated to 200 characters with …. This server is read-only: only SELECT/WITH/SHOW/DESCRIBE/SUMMARIZE/EXPLAIN/PRAGMA(read)/USE statements are accepted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "max_rows": {
+              "description": "Row cap for this call (1..500; default 500).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "row_count": {
+              "type": "number"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "mcp_server_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "columns",
+            "rows",
+            "row_count",
+            "truncated",
+            "elapsed_ms",
+            "connection",
+            "mcp_server_version"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "explain_query",
+        "title": "Explain query",
+        "description": "Returns DuckDB's EXPLAIN output for a SQL statement without executing it: the physical plan as Markdown plus structured JSON (physical_plan, sections).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "server_info",
+        "title": "Server info",
+        "description": "Reports the Hardcharger and DuckDB versions of a connection, its connection URI (credentials redacted), the effective limits, every configured connection, and this MCP server's version. It never connects: for a connection not used yet, the versions and user wait for the first run_query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  },
+  "http per-user single, writes": {
+    "instructions": "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. Start with list_catalogs / list_schemas / list_tables / describe_table to discover the schema, then use run_query for SELECT queries. Results are capped at a configurable number of rows; use LIMIT, aggregation, or WHERE filters to keep results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating them into SQL. list_connections shows read_only_required for connections that require server enforcement, and allow_writes for connections where MCP accepts writes. Writes require HARDCHARGER_ALLOW_WRITES and a connection without the read-only requirement; database permissions still apply. Unqualified table names resolve against the session's current catalog and schema (see server_info); use use_schema or fully qualified names to work elsewhere.",
+    "tools": [
+      {
+        "name": "list_connections",
+        "title": "List connections",
+        "description": "Lists the configured Hardcharger connections (name, host, auth method, default catalog/schema, whether server-enforced read-only sessions are required, whether writes are accepted) and which one is current. Credentials are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_connection",
+        "title": "Switch connection",
+        "description": "Makes the named connection the default for subsequent tool calls (see list_connections). Tools also accept a per-call connection argument.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Connection name."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_catalogs",
+        "title": "List catalogs",
+        "description": "Lists the catalogs (attached databases) visible to the connected Hardcharger user.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_schemas",
+        "title": "List schemas",
+        "description": "Lists schemas, optionally filtered to one catalog. System schemas (information_schema, pg_catalog, pg_toast) are hidden unless include_system is true; the per-backend temp schemas of attached Postgres databases (pg_temp_N, pg_toast_temp_N) are never listed. DuckDB keeps information_schema and pg_catalog in the `system` catalog only, so a user catalog normally lists just its own schemas even with include_system.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name to filter by (exact match).",
+              "type": "string"
+            },
+            "include_system": {
+              "description": "Also list system schemas (information_schema, pg_catalog, pg_toast). Default false.",
+              "type": "boolean"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_tables",
+        "title": "List tables",
+        "description": "Lists tables and views with their type. Filters are optional; `like` is a SQL LIKE pattern on the table name (e.g. 'orders%').",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name (SQL LIKE pattern, e.g. 'main').",
+              "type": "string"
+            },
+            "like": {
+              "description": "Table-name LIKE pattern, e.g. 'cust%'.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "describe_table",
+        "title": "Describe table",
+        "description": "Describes a table or view: columns with types and nullability, constraints, and an estimated row count when it is cheap to obtain. Provide schema/catalog when the table name is ambiguous.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Table or view name (exact match)."
+            },
+            "schema": {
+              "description": "Schema name (exact match).",
+              "type": "string"
+            },
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_schema",
+        "title": "Set default catalog/schema",
+        "description": "Sets the session's default catalog and/or schema (Chargewire session options, like DuckDB USE) so unqualified table names resolve there for the rest of the session, including on a replacement session if the server drops this one. Does not read or modify data.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog (database) name.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name within the catalog.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "run_query",
+        "title": "Run query",
+        "description": "Runs a SQL query against Hardcharger (DuckDB dialect) and returns the rows as a Markdown table plus structured JSON. Results are capped at max_rows (default 500, hard maximum 500); long cells are truncated to 200 characters with …. Writes are enabled on connections whose allow_writes is true (see list_connections); prefer execute_statement for DML/DDL.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "max_rows": {
+              "description": "Row cap for this call (1..500; default 500).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "row_count": {
+              "type": "number"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "mcp_server_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "columns",
+            "rows",
+            "row_count",
+            "truncated",
+            "elapsed_ms",
+            "connection",
+            "mcp_server_version"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "explain_query",
+        "title": "Explain query",
+        "description": "Returns DuckDB's EXPLAIN output for a SQL statement without executing it: the physical plan as Markdown plus structured JSON (physical_plan, sections).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "execute_statement",
+        "title": "Execute statement",
+        "description": "Executes a DML/DDL statement (INSERT/UPDATE/DELETE/CREATE/...) with optional bound parameters and returns the affected-row count (-1 when the server does not report one).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "server_info",
+        "title": "Server info",
+        "description": "Reports the Hardcharger and DuckDB versions of a connection, its connection URI (credentials redacted), the effective limits, every configured connection, and this MCP server's version. It never connects: for a connection not used yet, the versions and user wait for the first run_query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  },
+  "broker, list without AI context": {
+    "instructions": "Hardcharger is GizmoData's DuckDB 2.0 server (it speaks Chargewire), so DuckDB SQL syntax and functions apply. The connections are the Hardcharger servers the signed-in user can reach, and every statement runs as that user: the server's access control (grants, row policies, masking) decides what they may see and change, so a permission error is an answer to report, not something to work around. Call list_connections to see them (it asks again, so a server created a moment ago shows up), then use_connection or the per-call connection argument. Start with list_catalogs / list_schemas / list_tables / describe_table to discover the schema, then use run_query for SELECT queries. Results are capped at a configurable number of rows; use LIMIT, aggregation, or WHERE filters to keep results small. Bind user-supplied literals with ? placeholders and the params argument instead of interpolating them into SQL. list_connections shows read_only_required for connections that require server enforcement. A connection accepts writes only where list_connections shows allow_writes; before running a write, say what it will change and get the user's confirmation.",
+    "tools": [
+      {
+        "name": "list_connections",
+        "title": "List connections",
+        "description": "Lists the configured Hardcharger connections (name, host, auth method, default catalog/schema, whether server-enforced read-only sessions are required, whether writes are accepted) and which one is current. Credentials are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_connection",
+        "title": "Switch connection",
+        "description": "Makes the named connection the default for subsequent tool calls (see list_connections). Tools also accept a per-call connection argument.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Connection name."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_catalogs",
+        "title": "List catalogs",
+        "description": "Lists the catalogs (attached databases) visible to the connected Hardcharger user.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_schemas",
+        "title": "List schemas",
+        "description": "Lists schemas, optionally filtered to one catalog. System schemas (information_schema, pg_catalog, pg_toast) are hidden unless include_system is true; the per-backend temp schemas of attached Postgres databases (pg_temp_N, pg_toast_temp_N) are never listed. DuckDB keeps information_schema and pg_catalog in the `system` catalog only, so a user catalog normally lists just its own schemas even with include_system.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name to filter by (exact match).",
+              "type": "string"
+            },
+            "include_system": {
+              "description": "Also list system schemas (information_schema, pg_catalog, pg_toast). Default false.",
+              "type": "boolean"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_tables",
+        "title": "List tables",
+        "description": "Lists tables and views with their type. Filters are optional; `like` is a SQL LIKE pattern on the table name (e.g. 'orders%').",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name (SQL LIKE pattern, e.g. 'main').",
+              "type": "string"
+            },
+            "like": {
+              "description": "Table-name LIKE pattern, e.g. 'cust%'.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "describe_table",
+        "title": "Describe table",
+        "description": "Describes a table or view: columns with types and nullability, constraints, and an estimated row count when it is cheap to obtain. Provide schema/catalog when the table name is ambiguous.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Table or view name (exact match)."
+            },
+            "schema": {
+              "description": "Schema name (exact match).",
+              "type": "string"
+            },
+            "catalog": {
+              "description": "Catalog name (exact match).",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "use_schema",
+        "title": "Set default catalog/schema",
+        "description": "Sets the session's default catalog and/or schema (Chargewire session options, like DuckDB USE) so unqualified table names resolve there for the rest of the session, including on a replacement session if the server drops this one. Does not read or modify data.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "catalog": {
+              "description": "Catalog (database) name.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema name within the catalog.",
+              "type": "string"
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "run_query",
+        "title": "Run query",
+        "description": "Runs a SQL query against Hardcharger (DuckDB dialect) and returns the rows as a Markdown table plus structured JSON. Results are capped at max_rows (default 500, hard maximum 500); long cells are truncated to 200 characters with …. This server is read-only: only SELECT/WITH/SHOW/DESCRIBE/SUMMARIZE/EXPLAIN/PRAGMA(read)/USE statements are accepted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "params": {
+              "description": "Optional JSON array of values bound positionally to ? or $1, $2, ... placeholders in the SQL (bound parameters, never string interpolation). Use placeholders for any literal that comes from user input or data. Accepted values: string, number, boolean, null. The server types each value from where it is used, so an ISO-8601 date string compared with or inserted into a DATE/TIMESTAMP column is read as a date. For explicit types use {\"type\":\"bigint\"|\"date\"|\"timestamp\"|\"binary\"|\"string\"|\"number\"|\"boolean\"|\"null\",\"value\":...} (binary values are base64; bigint as a digit string for values beyond 2^53). A placeholder whose type nothing gives (e.g. SELECT ?) is text unless typed or cast, e.g. SELECT ?::INTEGER.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "number",
+                          "bigint",
+                          "boolean",
+                          "date",
+                          "timestamp",
+                          "binary",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "max_rows": {
+              "description": "Row cap for this call (1..500; default 500).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "row_count": {
+              "type": "number"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "mcp_server_version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "columns",
+            "rows",
+            "row_count",
+            "truncated",
+            "elapsed_ms",
+            "connection",
+            "mcp_server_version"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "explain_query",
+        "title": "Explain query",
+        "description": "Returns DuckDB's EXPLAIN output for a SQL statement without executing it: the physical plan as Markdown plus structured JSON (physical_plan, sections).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A single SQL statement (DuckDB dialect)."
+            },
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ],
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "server_info",
+        "title": "Server info",
+        "description": "Reports the Hardcharger and DuckDB versions of a connection, its connection URI (credentials redacted), the effective limits, every configured connection, and this MCP server's version. It never connects: for a connection not used yet, the versions and user wait for the first run_query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "description": "Name of the configured connection to use (see list_connections); defaults to the current one.",
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  }
+}
