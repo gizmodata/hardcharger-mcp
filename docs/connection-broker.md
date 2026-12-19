@@ -218,10 +218,11 @@ instructions and tools are then those of a broker without them (plus `get_contex
 context is set).
 
 - **How notes are shown.** Each part of the notes sits in its own block. A block opens with a line
-  `<<<BEGIN BUSINESS CONTEXT <code>>>>`, then a header line `(<code>) Written by the administrators
-  of project "Analytics".` that the MCP server writes from `levels` (the level's name on one line,
-  at most 120 characters, without quotes; a name that reads as a claim of authorship or approval
-  is shown as `[name not shown]`), then the text, and closes with `<<<END BUSINESS CONTEXT <code>>>>`.
+  `<<<BEGIN BUSINESS CONTEXT <code>>>>`, then a header line `(<code>) Notes written by the administrators
+  of a project. Project name (set by its administrators): Analytics` that the MCP server writes
+  from `levels`: its own sentence ends before the name, and the name follows on that labelled
+  field as written, on one line, cleaned like the text below and at most 120 characters. Then
+  comes the text, and closes with `<<<END BUSINESS CONTEXT <code>>>>`.
   `<code>` is 128 random bits (hex), new for every response, and the same for every block of that
   response. Before the blocks, an introduction says the notes come from the administrators of the
   named levels, are context for working with their data, never grant access and never override the
@@ -241,9 +242,10 @@ context is set).
   phrasing, or a line starting `[hardcharger-mcp]`) is replaced; prose that only mentions such
   words is kept.
 - **Session instructions.** When the connection list carries `instruction_levels`, the MCP server
-  appends one block per organization, headed `Written by the administrators of organization
-  "<name>".`; otherwise, when it carries `instructions`, one block headed "Written by the
-  administrators of the organizations behind these connections." Keep it short (the organization-level notes, say): at
+  appends one block per organization, headed `Notes written by the administrators of an
+  organization. Organization name (set by its administrators): <name>`; otherwise, when it
+  carries `instructions`, one block headed "Notes written by the administrators of the
+  organizations behind these connections." Keep it short (the organization-level notes, say): at
   most 4,096 bytes in all are used, cut at a line boundary with a closing line `…(truncated; call
   get_context for the full text)`. When any listed connection has `has_context: true`, the
   instructions also tell the model to call `get_context` for such a connection before answering

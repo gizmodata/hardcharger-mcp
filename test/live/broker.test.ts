@@ -575,7 +575,7 @@ describe("connection broker: per-person identity", () => {
     const code = codeOf(instructions);
     assert.ok(
       instructions.endsWith(
-        `\n${beginMarker(code)}\n${headerLine(code, "Written by the administrators of the organizations behind these connections.")}\n` +
+        `\n${beginMarker(code)}\n${headerLine(code, "Notes written by the administrators of the organizations behind these connections.")}\n` +
           `${orgNotes}\n${endMarker(code)}\n${contextOutro(code)}`,
       ),
       instructions,
@@ -644,10 +644,10 @@ describe("connection broker: per-person identity", () => {
     const ned = await connectAs("ned@example.com");
     const instructions = ned.getInstructions() ?? "";
     const code = codeOf(instructions);
-    const headers = instructions.split("\n").filter((l) => l.startsWith(`(${code}) Written by`));
+    const headers = instructions.split("\n").filter((l) => l.startsWith(`(${code}) Notes written by`));
     assert.deepEqual(headers, [
-      headerLine(code, 'Written by the administrators of organization "Org A".'),
-      headerLine(code, 'Written by the administrators of organization "Org B".'),
+      headerLine(code, "Notes written by the administrators of an organization. Organization name (set by its administrators): Org A"),
+      headerLine(code, "Notes written by the administrators of an organization. Organization name (set by its administrators): Org B"),
     ]);
     const a = instructions.indexOf(headers[0]);
     const firstEnd = instructions.indexOf(`\n${endMarker(code)}`, a);

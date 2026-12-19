@@ -105,7 +105,7 @@ export function oneLine(text: string, maxChars: number): string {
 
 /** A header line as this server writes it (without its code). */
 const HEADER_FORM =
-  /^written by the administrators of (organization|project|environment|project environment|server)( ".*")?\.?$|^written by (the )?administrators of (the organizations behind these connections|this connection's levels)\.?$/u;
+  /^notes written by (the )?administrators of (an? (organization|project|environment|project environment|server|level)|this connection's levels|the organizations behind these connections)(\.|$)|^(organization|project|environment|project environment|server|level) name \(set by its administrators\)/u;
 /** The closing line as this server writes it (without its code). */
 const CLOSING_FORM = /^\(?end of the administrators' notes(: guidance only)?\.?\)?$/u;
 
@@ -152,18 +152,9 @@ export function capContext(text: string, maxBytes: number, truncatedLine: string
   return { text: [...kept, truncatedLine].join("\n"), truncated: true };
 }
 
-/** A level's name for a header: one line, no control or invisible characters, quotes swapped, capped. */
-/** Words a name must not hold: they would read as a claim about who wrote or approved a block. */
-const AUTHORSHIP_WORDS = ["administratorsof", "writtenby", "approvedby", "reviewedby", "onbehalfof", "businesscontext"];
-
-/**
- * A level's name for a header: one line, cleaned, capped, without quotes. A name that reads as an
- * authorship claim is not shown.
- */
+/** A level's name for a header: one line, cleaned (control and invisible characters removed), capped. */
 export function headerName(name: string): string {
-  const shown = oneLine(neutralizeContext(name), MAX_NAME_CHARS).replace(/["'`\u2018\u2019\u201c\u201d]/gu, "").trim();
-  const letters = shown.replace(/\u200c|\u200d|\u200e|\u200f|\u061c/gu, "").normalize("NFKC").toLowerCase().replace(/[^a-z]/gu, "");
-  return AUTHORSHIP_WORDS.some((w) => letters.includes(w)) ? "[name not shown]" : shown;
+  return oneLine(neutralizeContext(name), MAX_NAME_CHARS);
 }
 
 const SCOPE_WORDS: Record<string, string> = {
@@ -173,6 +164,16 @@ const SCOPE_WORDS: Record<string, string> = {
   project_environment: "project environment",
   database_cluster: "server",
 };
+
+/**
+ * A block header: the server's sentence ends before the level's name, which follows on a labelled
+ * field so it reads as a value its administrators set.
+ */
+function levelHeader(scope: string, name: string): string {
+  const article = /^[aeiou]/u.test(scope) ? "an" : "a";
+  const label = `${scope[0].toUpperCase()}${scope.slice(1)} name (set by its administrators): `;
+  return `Notes written by the administrators of ${article} ${scope}.${name ? ` ${label}${name}` : ""}`;
+}
 
 /** One part of the notes: who wrote it (this server's words) and its text. */
 export interface ContextPart {
@@ -185,13 +186,11 @@ export function contextParts(context: BrokeredContext): ContextPart[] {
   const parts = context.levels
     .filter((l) => hasVisibleText(l.text))
     .map((l) => {
-      const scope = SCOPE_WORDS[l.scope] ?? headerName(l.scope.replace(/_/gu, " "));
-      const name = headerName(l.name);
-      return { header: `Written by the administrators of ${scope}${name ? ` "${name}"` : ""}.`, text: l.text };
+      return { header: levelHeader(SCOPE_WORDS[l.scope] ?? "level", headerName(l.name)), text: l.text };
     });
   if (parts.length > 0) return parts;
   if (context.levels.length === 0 && hasVisibleText(context.text)) {
-    return [{ header: "Written by administrators of this connection's levels.", text: context.text }];
+    return [{ header: "Notes written by the administrators of this connection's levels.", text: context.text }];
   }
   return [];
 }
@@ -202,12 +201,11 @@ export function instructionParts(levels: Array<{ name: string; text: string }> |
     return levels
       .filter((l) => hasVisibleText(l.text))
       .map((l) => {
-        const name = headerName(l.name);
-        return { header: `Written by the administrators of organization${name ? ` "${name}"` : ""}.`, text: l.text };
+        return { header: levelHeader("organization", headerName(l.name)), text: l.text };
       });
   }
   if (text !== undefined && hasVisibleText(text)) {
-    return [{ header: "Written by the administrators of the organizations behind these connections.", text }];
+    return [{ header: "Notes written by the administrators of the organizations behind these connections.", text }];
   }
   return [];
 }
