@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Dependencies refreshed within their ranges (`npm update` / `npm audit fix`, lockfile only):
+  `cross-spawn` 7.0.6 → 7.1.2, a runtime dependency through the MCP SDK (its advisories are Windows-only
+  command and argument injection when spawning; this server spawns nothing), plus the development-only
+  `node-forge`, `minimatch` and `tmp` where a fixed version exists. `npm audit --omit=dev` finds nothing. What
+  remains is inside `@anthropic-ai/mcpb` 2.1.2 (the `.mcpb` bundler, build time only, its latest release).
+- `@modelcontextprotocol/sdk` 1.32.1 → 1.32.3 and `jose` 6.2.12 → 6.3.1 (runtime, within their ranges), and
+  `eslint`, `typescript-eslint` and `@types/node` (development). An npm override moves the bundler's `tmp` to
+  0.2.7. Left: the bundler's own `zod` 3 (no fixed zod 3 release exists; it validates only our manifest at build
+  time).
+
 ## [2.7.0] - 2026-12-08
 
 ### Added
