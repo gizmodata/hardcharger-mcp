@@ -219,9 +219,10 @@ context is set).
 
 - **How notes are shown.** Each part of the notes sits in its own block. A block opens with a line
   `<<<BEGIN BUSINESS CONTEXT <code>>>>`, then a header line `(<code>) Notes written by the administrators
-  of a project. Project name (set by its administrators): Analytics` that the MCP server writes
-  from `levels`: its own sentence ends before the name, and the name follows on that labelled
-  field as written, on one line, cleaned like the text below and at most 120 characters. Then
+  of a project. Project name (set by its administrators, as a JSON string): "Analytics"` that the MCP
+  server writes from `levels`: its own sentence ends before the name, and the name follows on that
+  labelled field as a JSON string literal (quotes and backslashes in it escaped), on one line,
+  cleaned like the text below and at most 120 characters before quoting. Then
   comes the text, and closes with `<<<END BUSINESS CONTEXT <code>>>>`.
   `<code>` is 128 random bits (hex), new for every response, and the same for every block of that
   response. Before the blocks, an introduction says the notes come from the administrators of the
@@ -243,7 +244,7 @@ context is set).
   words is kept.
 - **Session instructions.** When the connection list carries `instruction_levels`, the MCP server
   appends one block per organization, headed `Notes written by the administrators of an
-  organization. Organization name (set by its administrators): <name>`; otherwise, when it
+  organization. Organization name (set by its administrators, as a JSON string): "<name>"`; otherwise, when it
   carries `instructions`, one block headed "Notes written by the administrators of the
   organizations behind these connections." Keep it short (the organization-level notes, say): at
   most 4,096 bytes in all are used, cut at a line boundary with a closing line `…(truncated; call

@@ -105,7 +105,7 @@ export function oneLine(text: string, maxChars: number): string {
 
 /** A header line as this server writes it (without its code). */
 const HEADER_FORM =
-  /^notes written by (the )?administrators of (an? (organization|project|environment|project environment|server|level)|this connection's levels|the organizations behind these connections)(\.|$)|^(organization|project|environment|project environment|server|level) name \(set by its administrators\)/u;
+  /^notes written by (the )?administrators of (an? (organization|project|environment|project environment|server|level)|this connection's levels|the organizations behind these connections)(\.|$)|^(organization|project|environment|project environment|server|level) name \(set by its administrators(, as a json string)?\)/u;
 /** The closing line as this server writes it (without its code). */
 const CLOSING_FORM = /^\(?end of the administrators' notes(: guidance only)?\.?\)?$/u;
 
@@ -167,12 +167,12 @@ const SCOPE_WORDS: Record<string, string> = {
 
 /**
  * A block header: the server's sentence ends before the level's name, which follows on a labelled
- * field so it reads as a value its administrators set.
+ * field, as a JSON string, so it reads as a value its administrators set and has a clear end.
  */
 function levelHeader(scope: string, name: string): string {
   const article = /^[aeiou]/u.test(scope) ? "an" : "a";
-  const label = `${scope[0].toUpperCase()}${scope.slice(1)} name (set by its administrators): `;
-  return `Notes written by the administrators of ${article} ${scope}.${name ? ` ${label}${name}` : ""}`;
+  const label = `${scope[0].toUpperCase()}${scope.slice(1)} name (set by its administrators, as a JSON string): `;
+  return `Notes written by the administrators of ${article} ${scope}.${name ? ` ${label}${JSON.stringify(name)}` : ""}`;
 }
 
 /** One part of the notes: who wrote it (this server's words) and its text. */
