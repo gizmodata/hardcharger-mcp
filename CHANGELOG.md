@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-18
+
 ### Added
 
 - AI context from a connection broker (both parts optional for a broker; docs/connection-broker.md,
